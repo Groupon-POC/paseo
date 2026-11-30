@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a message over one relay frame is not sent to a relay socket; it is logged and its request fails (ENC-12144).
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a message over one relay frame is not sent to a relay socket; it is logged and its request fails (ENC-12144). The daemon's browser tabs: `features.daemonBrowser` and `capabilities.browser` in server_info, the manager handed to every session.
 import { type WorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
 import {
   createAgentMessageDelivery,
@@ -115,6 +115,7 @@ import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
 
 import type { SecurityMode } from "@getpaseo/relay/e2ee";
 import type { BrowserToolsBroker } from "./browser-tools/broker.js";
+import type { DaemonBrowserManager } from "../browser/daemon-browser-manager.js";
 import type { DaemonRuntimeConfig } from "./session/daemon/daemon-session.js";
 import { DirectorySyncService } from "./directory-sync/index.js";
 import { OWNER_PERMISSIONS, type DaemonPermission } from "./authorization/index.js";
@@ -403,28 +404,39 @@ function resolveCapabilityReason(params: {
 
 function buildServerCapabilities(params: {
   readiness: SpeechReadinessSnapshot | null;
+  browser?: ServerCapabilities["browser"];
 }): ServerCapabilities | undefined {
-  const readiness = params.readiness;
+  const voice = buildVoiceCapabilities(params.readiness);
+  if (!voice && !params.browser) {
+    return undefined;
+  }
+  return {
+    ...(voice ? { voice } : {}),
+    ...(params.browser ? { browser: params.browser } : {}),
+  };
+}
+
+function buildVoiceCapabilities(
+  readiness: SpeechReadinessSnapshot | null,
+): ServerCapabilities["voice"] | undefined {
   if (!readiness) {
     return undefined;
   }
   return {
-    voice: {
-      dictation: toServerCapabilityState({
+    dictation: toServerCapabilityState({
+      state: readiness.dictation,
+      reason: resolveCapabilityReason({
         state: readiness.dictation,
-        reason: resolveCapabilityReason({
-          state: readiness.dictation,
-          readiness,
-        }),
+        readiness,
       }),
-      voice: toServerCapabilityState({
+    }),
+    voice: toServerCapabilityState({
+      state: readiness.realtimeVoice,
+      reason: resolveCapabilityReason({
         state: readiness.realtimeVoice,
-        reason: resolveCapabilityReason({
-          state: readiness.realtimeVoice,
-          readiness,
-        }),
+        readiness,
       }),
-    },
+    }),
   };
 }
 
@@ -571,6 +583,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly projectRegistry: ProjectRegistry;
   private readonly workspaceRegistry: WorkspaceRegistry;
   private readonly workspaceLabelService: WorkspaceLabelService | null;
+  private readonly daemonBrowserManager: DaemonBrowserManager | null | undefined;
   private readonly scheduleService: ScheduleService;
   private readonly checkoutDiffManager: CheckoutDiffManager;
   private readonly github: ForgeService;
@@ -695,6 +708,7 @@ export class VoiceAssistantWebSocketServer {
     pluginRuntime?: SessionOptions["pluginRuntime"],
     orchestrationSkills?: SessionOptions["orchestrationSkills"],
     workspaceLabelService?: WorkspaceLabelService,
+    daemonBrowserManager?: DaemonBrowserManager | null,
   ) {
     this.logger = logger.child({ module: "websocket-server" });
     this.workspaceSetupRuntime = workspaceSetupRuntime;
@@ -749,6 +763,7 @@ export class VoiceAssistantWebSocketServer {
     this.projectRegistry = projectRegistry ?? createNoopProjectRegistry();
     this.workspaceRegistry = workspaceRegistry ?? createNoopWorkspaceRegistry();
     this.workspaceLabelService = workspaceLabelService ?? null;
+    this.daemonBrowserManager = daemonBrowserManager;
     const requiredServices = requireWebSocketServices({
       scheduleService,
       checkoutDiffManager,
@@ -784,6 +799,7 @@ export class VoiceAssistantWebSocketServer {
     this.providerSnapshotManager = providerSnapshotManager;
     this.serverCapabilities = buildServerCapabilities({
       readiness: this.speech?.getReadiness() ?? null,
+      browser: this.browserCapability(),
     });
     this.unsubscribeSpeechReadiness =
       this.speech?.onReadinessChange((snapshot) => {
@@ -1056,7 +1072,17 @@ export class VoiceAssistantWebSocketServer {
   }
 
   public publishSpeechReadiness(readiness: SpeechReadinessSnapshot | null): void {
-    this.updateServerCapabilities(buildServerCapabilities({ readiness }));
+    this.updateServerCapabilities(
+      buildServerCapabilities({
+        readiness,
+        browser: this.browserCapability(),
+      }),
+    );
+  }
+
+  /** Groupon Desk: what the daemon's browser can do, for server_info. */
+  private browserCapability(): ServerCapabilities["browser"] {
+    return this.daemonBrowserManager?.capabilityState();
   }
 
   public updateServerCapabilities(capabilities: ServerCapabilities | null | undefined): void {
@@ -1663,6 +1689,7 @@ export class VoiceAssistantWebSocketServer {
       projectRegistry: this.projectRegistry,
       workspaceRegistry: this.workspaceRegistry,
       workspaceLabelService: this.workspaceLabelService ?? undefined,
+      daemonBrowserManager: this.daemonBrowserManager,
       directorySync: this.directorySync,
       scheduleService: this.scheduleService,
       checkoutDiffManager: this.checkoutDiffManager,
@@ -2016,6 +2043,7 @@ export class VoiceAssistantWebSocketServer {
         directorySync: true,
         // COMPAT(workspaceLabels): added in v0.5.0, remove after 2027-08-14.
         ...(this.workspaceLabelService ? { workspaceLabels: true } : {}),
+        ...(this.daemonBrowserManager ? { daemonBrowser: true } : {}),
         // COMPAT(workspaceSetupRun): added in v0.7.3, remove gate after 2027-09-02.
         workspaceSetupRun: true,
         workspaceSetupObservation: true,

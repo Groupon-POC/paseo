@@ -1,3 +1,4 @@
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): PASEO_BROWSER_TOOLS_ENABLED is a daemon setting.
 // Daemon configuration inputs. General provider credentials and executable/runtime
 // controls remain available to managed launches and their agent processes.
 export const DAEMON_SETTING_ENV_KEYS = [
@@ -6,6 +7,7 @@ export const DAEMON_SETTING_ENV_KEYS = [
   "OPENAI_TTS_BASE_URL",
   "PASEO_ALLOWED_HOSTS",
   "PASEO_APP_BASE_URL",
+  "PASEO_BROWSER_TOOLS_ENABLED",
   "PASEO_CORS_ORIGINS",
   "PASEO_DICTATION_ENABLED",
   "PASEO_DICTATION_LANGUAGE",

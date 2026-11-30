@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a host is keyed by its app's client id, so a window that reconnects takes its tabs back; every host registration and loss is logged with its tabs and the requests it ended.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a host is keyed by its app's client id, so a window that reconnects takes its tabs back; every host registration and loss is logged with its tabs and the requests it ended; a resident host (the daemon's own browser) is chosen over every window host, and no window may register under its id.
 import { randomUUID } from "node:crypto";
 import {
   BrowserAutomationExecuteRequestSchema,
@@ -14,6 +14,11 @@ export interface BrowserHostClient {
   id: string;
   hostKind: string;
   supportedCommands: readonly BrowserAutomationCommandName[];
+  /**
+   * Groupon Desk: a host that lives in the daemon itself. New tabs open there and a listing reads
+   * it alone, whatever windows are connected; a window's own tabs stay reachable by their id.
+   */
+  resident?: boolean;
   sendBrowserAutomationRequest(request: BrowserAutomationExecuteRequest): void | Promise<void>;
 }
 
@@ -74,6 +79,15 @@ export class BrowserToolsBroker {
    * stranded meanwhile, are routed to it again.
    */
   public registerClient(client: BrowserHostClient): () => void {
+    const current = this.clients.get(client.id);
+    if (current?.client.resident === true && client.resident !== true) {
+      // Groupon Desk: the daemon's own host keeps its id; a window claiming it changes nothing.
+      this.logger?.info(
+        { browserHostId: client.id, hostKind: client.hostKind, hosts: this.clients.size },
+        "browser_host_registration_refused",
+      );
+      return () => {};
+    }
     this.unregisterClient(client.id, undefined, "replaced by a new registration");
     const registeredAt = ++this.registrationSequence;
     this.clients.set(client.id, {
@@ -246,7 +260,8 @@ export class BrowserToolsBroker {
     request: BrowserAutomationExecuteRequest;
     timeoutMs: number;
   }): Promise<BrowserToolsResponsePayload> {
-    const hosts = Array.from(this.clients.values());
+    const resident = this.selectResidentHost();
+    const hosts = resident ? [resident] : Array.from(this.clients.values());
     if (hosts.length === 0) {
       return this.noBrowserHostFailure(params.request.requestId);
     }
@@ -375,11 +390,24 @@ export class BrowserToolsBroker {
   }
 
   private selectMostRecentlyRegisteredHost(): RegisteredBrowserHost | null {
+    const resident = this.selectResidentHost();
+    if (resident) {
+      return resident;
+    }
     let selected: RegisteredBrowserHost | null = null;
     for (const host of this.clients.values()) {
       selected = host;
     }
     return selected;
+  }
+
+  private selectResidentHost(): RegisteredBrowserHost | null {
+    for (const host of this.clients.values()) {
+      if (host.client.resident === true) {
+        return host;
+      }
+    }
+    return null;
   }
 
   private unsupportedCommandFailure(params: {

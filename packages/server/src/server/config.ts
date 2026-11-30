@@ -1,3 +1,4 @@
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): PASEO_BROWSER_TOOLS_ENABLED switches the agent's browser tools on or off over the persisted daemon.browserTools.enabled.
 import { configurationEnvironment } from "./config-environment.js";
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -523,8 +524,23 @@ function resolveAppendSystemPrompt(persisted: ReturnType<typeof loadPersistedCon
   return persisted.daemon?.appendSystemPrompt ?? "";
 }
 
-function resolveBrowserToolsEnabled(persisted: ReturnType<typeof loadPersistedConfig>): boolean {
-  return persisted.daemon?.browserTools?.enabled ?? false;
+function resolveBrowserToolsEnabled(
+  env: NodeJS.ProcessEnv,
+  persisted: ReturnType<typeof loadPersistedConfig>,
+): boolean {
+  return (
+    parseBrowserToolsEnabledEnv(env.PASEO_BROWSER_TOOLS_ENABLED) ??
+    persisted.daemon?.browserTools?.enabled ??
+    false
+  );
+}
+
+/** "true" or "false" (any case, surrounding space ignored); anything else leaves the config alone. */
+function parseBrowserToolsEnabledEnv(value: string | undefined): boolean | undefined {
+  const normalized = value?.trim().toLowerCase();
+  if (normalized === "true") return true;
+  if (normalized === "false") return false;
+  return undefined;
 }
 
 /**
@@ -548,7 +564,7 @@ function resolveStaticLoadConfigSettings(
     mcpEnabled: cli?.mcpEnabled ?? persisted.daemon?.mcp?.enabled ?? true,
     mcpInjectIntoAgents:
       cli?.mcpInjectIntoAgents ?? persisted.daemon?.mcp?.injectIntoAgents ?? false,
-    browserToolsEnabled: resolveBrowserToolsEnabled(persisted),
+    browserToolsEnabled: resolveBrowserToolsEnabled(env, persisted),
     autoArchiveAfterMerge: persisted.daemon?.autoArchiveAfterMerge ?? false,
     appendSystemPrompt: resolveAppendSystemPrompt(persisted),
     ...resolveProfileLists(persisted),
@@ -737,6 +753,9 @@ function resolveCoreDaemonOverridePaths(
     paths.push("daemon.git.maxProcessConcurrency");
   }
   if (env.PASEO_APP_BASE_URL !== undefined) paths.push("app.baseUrl");
+  if (parseBrowserToolsEnabledEnv(env.PASEO_BROWSER_TOOLS_ENABLED) !== undefined) {
+    paths.push("daemon.browserTools.enabled");
+  }
   if (env.PASEO_PASSWORD?.trim()) paths.push("daemon.auth.password");
   return paths;
 }

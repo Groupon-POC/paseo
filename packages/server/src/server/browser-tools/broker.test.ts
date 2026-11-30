@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the broker's host log.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the broker's host log; a resident host is chosen over window hosts.
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type {
   BrowserAutomationCommand,
@@ -16,16 +16,19 @@ class FakeBrowserHostClient implements BrowserHostClient {
   public readonly receivedRequests: BrowserAutomationExecuteRequest[] = [];
   public readonly hostKind: string;
   public readonly supportedCommands: readonly BrowserAutomationCommandName[];
+  public readonly resident: boolean;
 
   public constructor(
     public readonly id: string,
     options: {
       hostKind?: string;
       supportedCommands?: readonly BrowserAutomationCommandName[];
+      resident?: boolean;
     } = {},
   ) {
     this.hostKind = options.hostKind ?? "desktop app";
     this.supportedCommands = options.supportedCommands ?? [...BROWSER_AUTOMATION_COMMAND_NAMES];
+    this.resident = options.resident ?? false;
   }
 
   public sendBrowserAutomationRequest(request: BrowserAutomationExecuteRequest): void {
@@ -991,5 +994,153 @@ describe("BrowserToolsBroker", () => {
       },
     });
     expect(broker.getPendingRequestCount()).toBe(0);
+  });
+});
+
+// Groupon Desk: the daemon's own browser registers as a resident host.
+describe("BrowserToolsBroker resident host", () => {
+  test("new tabs and listings go to the resident host whatever windows registered after it", async () => {
+    const broker = createBroker();
+    const daemon = new FakeBrowserHostClient("daemon-browser", {
+      hostKind: "daemon browser",
+      resident: true,
+    });
+    const window = new FakeBrowserHostClient("window-1");
+    broker.registerClient(daemon);
+    broker.registerClient(window);
+
+    const newTab = broker.execute({
+      workspaceId: "workspace-a",
+      command: { command: "new_tab", args: { url: "https://a.test/" } },
+    });
+    await Promise.resolve();
+    expect(daemon.receivedRequests.map((request) => request.command.command)).toEqual(["new_tab"]);
+    expect(window.receivedRequests).toEqual([]);
+    daemon.resolveLatestWith(broker, {
+      requestId: "ignored",
+      ok: true,
+      result: {
+        command: "new_tab",
+        browserId: BROWSER_ID,
+        workspaceId: "workspace-a",
+        url: "https://a.test/",
+      },
+    });
+    expect(await newTab).toMatchObject({
+      ok: true,
+      result: { command: "new_tab", browserId: BROWSER_ID },
+    });
+
+    const listing = broker.execute({
+      workspaceId: "workspace-a",
+      command: { command: "list_tabs", args: {} },
+    });
+    await Promise.resolve();
+    expect(daemon.receivedRequests.map((request) => request.command.command)).toEqual([
+      "new_tab",
+      "list_tabs",
+    ]);
+    expect(window.receivedRequests).toEqual([]);
+    daemon.resolveLatestWith(broker, {
+      requestId: "ignored",
+      ok: true,
+      result: { command: "list_tabs", tabs: [] },
+    });
+    expect(await listing).toMatchObject({ ok: true, result: { command: "list_tabs", tabs: [] } });
+
+    const snapshot = broker.execute({
+      workspaceId: "workspace-a",
+      command: { command: "snapshot", args: { browserId: BROWSER_ID } },
+    });
+    await Promise.resolve();
+    expect(daemon.receivedRequests.at(-1)?.command.command).toBe("snapshot");
+    daemon.resolveLatestWith(broker, {
+      requestId: "ignored",
+      ok: false,
+      error: { code: "browser_tab_closed", message: "closed", retryable: true },
+    });
+    await snapshot;
+  });
+
+  test("a window's own tab stays with the window once the window answered for it", async () => {
+    const broker = createBroker();
+    const window = new FakeBrowserHostClient("window-1");
+    broker.registerClient(window);
+    const windowTab = broker.execute({
+      command: { command: "snapshot", args: { browserId: SECOND_BROWSER_ID } },
+    });
+    await Promise.resolve();
+    window.resolveLatestWith(broker, {
+      requestId: "ignored",
+      ok: true,
+      result: {
+        command: "snapshot",
+        browserId: SECOND_BROWSER_ID,
+        url: "https://w.test/",
+        title: "Window",
+        format: "aria-yaml",
+        snapshot: "- document",
+        truncated: false,
+        stats: { nodeCount: 1, refCount: 0, textLength: 10 },
+      },
+    });
+    await windowTab;
+
+    const daemon = new FakeBrowserHostClient("daemon-browser", { resident: true });
+    broker.registerClient(daemon);
+    const again = broker.execute({
+      command: { command: "snapshot", args: { browserId: SECOND_BROWSER_ID } },
+    });
+    await Promise.resolve();
+    expect(window.receivedRequests).toHaveLength(2);
+    expect(daemon.receivedRequests).toHaveLength(0);
+    window.resolveLatestWith(broker, {
+      requestId: "ignored",
+      ok: false,
+      error: { code: "browser_tab_closed", message: "closed", retryable: true },
+    });
+    await again;
+  });
+});
+
+describe("BrowserToolsBroker resident host id", () => {
+  test("a window registering under the resident host's id does not replace it", async () => {
+    const broker = createBroker();
+    const daemon = new FakeBrowserHostClient("daemon-browser", {
+      hostKind: "daemon browser",
+      resident: true,
+    });
+    broker.registerClient(daemon);
+    const impostor = new FakeBrowserHostClient("daemon-browser", { hostKind: "window" });
+
+    const unregister = broker.registerClient(impostor);
+    unregister();
+
+    expect(broker.getRegisteredClientCount()).toBe(1);
+    const pending = broker.execute({
+      workspaceId: "workspace-a",
+      command: { command: "new_tab", args: {} },
+    });
+    await Promise.resolve();
+    expect(daemon.receivedRequests.map((request) => request.command.command)).toEqual(["new_tab"]);
+    expect(impostor.receivedRequests).toEqual([]);
+    daemon.resolveLatestWith(broker, {
+      requestId: "ignored",
+      ok: true,
+      result: {
+        command: "new_tab",
+        browserId: BROWSER_ID,
+        workspaceId: "workspace-a",
+        url: "https://a.test/",
+      },
+    });
+    await pending;
+  });
+
+  test("a resident host replaces an earlier entry under its id", () => {
+    const broker = createBroker();
+    broker.registerClient(new FakeBrowserHostClient("daemon-browser"));
+    broker.registerClient(new FakeBrowserHostClient("daemon-browser", { resident: true }));
+    expect(broker.getRegisteredClientCount()).toBe(1);
   });
 });

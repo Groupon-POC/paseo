@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a person-facing text names Groupon Desk, not Paseo; the groupon-desk list-directory RPC, with the repository a checkout names.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a person-facing text names Groupon Desk, not Paseo; the groupon-desk list-directory RPC, with the repository a checkout names. Browser host registration while the daemon hosts the browser.
 import {
   createWorkspaceRuntimeStore,
   type WorkspaceRuntimeStore,
@@ -73,6 +73,9 @@ import {
 import type { CheckDetails, ForgeService } from "../services/forge-service.js";
 import type { GitHubPullRequestStatusFacts } from "../services/github-facts.js";
 import { writeProjectConfig } from "../test-utils/project-config.js";
+import { BrowserToolsBroker } from "./browser-tools/broker.js";
+import { DaemonBrowserManager } from "../browser/daemon-browser-manager.js";
+import { FakeBrowserRuntime } from "../browser/test-utils/fake-browser-runtime.js";
 
 interface SessionHandlerInternals {
   interruptAgentIfRunning(agentId: string): Promise<void>;
@@ -303,6 +306,8 @@ vi.mock("./worktree-bootstrap.js", async (importOriginal) => {
 });
 
 interface SessionForTestOptions {
+  browserToolsBroker?: BrowserToolsBroker;
+  daemonBrowserManager?: DaemonBrowserManager | null;
   workspaceRuntimeStore?: WorkspaceRuntimeStore;
   sendToSource?: SessionOptions["onMessageToSource"];
   clientId?: string;
@@ -446,6 +451,10 @@ function createSessionForTest(options: SessionForTestOptions = {}): Session {
     stt: options.stt ?? null,
     tts: null,
     terminalManager: options.terminalManager ?? null,
+    ...(options.browserToolsBroker ? { browserToolsBroker: options.browserToolsBroker } : {}),
+    ...(options.daemonBrowserManager !== undefined
+      ? { daemonBrowserManager: options.daemonBrowserManager }
+      : {}),
     providerSnapshotManager:
       options.providerSnapshotManager ?? createProviderSnapshotManagerStub().manager,
     hubExecutionAgents: options.hubExecutionAgents,
@@ -5950,4 +5959,98 @@ test("a failing direct source observes fire-and-forget file replies without unha
     await session.cleanup();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+// Groupon Desk: the daemon's own browser keeps its host id and its owner.
+describe("browser host registration while the daemon hosts the browser", () => {
+  const browserHomes: string[] = [];
+
+  afterEach(() => {
+    for (const home of browserHomes.splice(0)) rmSync(home, { recursive: true, force: true });
+  });
+
+  async function createBrowserManager(): Promise<DaemonBrowserManager> {
+    const paseoHome = mkdtempSync(join(tmpdir(), "paseo-session-browser-"));
+    browserHomes.push(paseoHome);
+    return new DaemonBrowserManager({
+      paseoHome,
+      logger: pino({ level: "silent" }),
+      runtime: new FakeBrowserRuntime(),
+    });
+  }
+
+  const registration = {
+    type: "browser.host.register.request" as const,
+    requestId: "host-register",
+    hostKind: "window",
+    supportedCommands: ["list_tabs" as const],
+  };
+
+  test("the daemon's own host id is refused to a window", async () => {
+    const broker = new BrowserToolsBroker({});
+    const messages: SessionOutboundMessage[] = [];
+    const session = createSessionForTest({
+      clientId: "daemon-browser",
+      browserToolsBroker: broker,
+      daemonBrowserManager: await createBrowserManager(),
+      messages,
+    });
+
+    await session.handleMessage(registration);
+
+    expect(broker.getRegisteredClientCount()).toBe(0);
+    expect(messages).toContainEqual(
+      expect.objectContaining({
+        type: "rpc_error",
+        payload: expect.objectContaining({
+          requestId: "host-register",
+          code: "handler_error",
+          error: "Request failed: Browser host id is reserved for the daemon's own browser",
+        }),
+      }),
+    );
+  });
+
+  test("a session without daemon.manage registers no window host", async () => {
+    const broker = new BrowserToolsBroker({});
+    const messages: SessionOutboundMessage[] = [];
+    const session = createSessionForTest({
+      permissions: ["workspace.read", "workspace.write"],
+      browserToolsBroker: broker,
+      daemonBrowserManager: await createBrowserManager(),
+      messages,
+    });
+
+    await session.handleMessage(registration);
+
+    expect(broker.getRegisteredClientCount()).toBe(0);
+    expect(messages).toContainEqual(
+      expect.objectContaining({
+        type: "rpc_error",
+        payload: expect.objectContaining({
+          requestId: "host-register",
+          code: "handler_error",
+          error:
+            "Request failed: Browser hosting from a window is only available to this Mac's owner",
+        }),
+      }),
+    );
+  });
+
+  test("the owner's window still registers its host", async () => {
+    const broker = new BrowserToolsBroker({});
+    const messages: SessionOutboundMessage[] = [];
+    const session = createSessionForTest({
+      browserToolsBroker: broker,
+      daemonBrowserManager: await createBrowserManager(),
+      messages,
+    });
+
+    await session.handleMessage(registration);
+
+    expect(broker.getRegisteredClientCount()).toBe(1);
+    expect(messages).toContainEqual(
+      expect.objectContaining({ type: "browser.host.register.response" }),
+    );
+  });
 });

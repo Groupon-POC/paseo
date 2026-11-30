@@ -1,3 +1,4 @@
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a plugin's openBrowser also opens a tab the daemon hosts, which takes a round trip.
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
 import type { NavigateToWorkspaceInput } from "@/stores/navigation-active-workspace-store";
 import { isHttpUrl } from "@/utils/http-url";
@@ -7,7 +8,12 @@ interface HostNavigationOwner {
   openAgent(input: { serverId: string; agentId: string }): void;
   openWorkspace(input: NavigateToWorkspaceInput): void;
   resolveWorkspace(input: { serverId: string; workspaceId: string }): string | null;
-  createBrowser(input: { initialUrl: string }): { browserId: string };
+  /** Synchronous for the window's own webview, a promise when the daemon opens the tab. */
+  createBrowser(input: {
+    serverId: string;
+    workspaceId: string;
+    initialUrl: string;
+  }): { browserId: string } | Promise<{ browserId: string }>;
 }
 
 export function createPluginHostNavigation(
@@ -30,12 +36,24 @@ export function createPluginHostNavigation(
           });
           if (!destinationWorkspaceId)
             throw new Error("Workspace is unavailable on the requested host.");
-          const { browserId } = owner.createBrowser({ initialUrl: url });
-          owner.openWorkspace({
+          const created = owner.createBrowser({
             serverId: destinationServerId,
             workspaceId: destinationWorkspaceId,
-            target: { kind: "browser", browserId },
+            initialUrl: url,
           });
+          const open = ({ browserId }: { browserId: string }) =>
+            owner.openWorkspace({
+              serverId: destinationServerId,
+              workspaceId: destinationWorkspaceId,
+              target: { kind: "browser", browserId },
+            });
+          if (created instanceof Promise) {
+            void created.then(open).catch((error: unknown) => {
+              console.error("[plugin-navigation] openBrowser failed", { url, error });
+            });
+            return;
+          }
+          open(created);
         }
       : undefined,
   };

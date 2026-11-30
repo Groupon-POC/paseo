@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a user message carries an optional author (send_agent_message, send_agent_message_request, the timeline's user_message); a creation snapshot names the step it is on (`step`). A directory source may ask to stay in place on a shared trunk (`inPlaceOnTrunk`). A shell detail may carry its `description`.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a user message carries an optional author (send_agent_message, send_agent_message_request, the timeline's user_message); a creation snapshot names the step it is on (`step`). A directory source may ask to stay in place on a shared trunk (`inPlaceOnTrunk`). A shell detail may carry its `description`. The daemon's browser tabs (`browser.*`, `features.daemonBrowser`, `capabilities.browser`).
 import { AgentMessageSchema } from "./agent-message.js";
 import {
   HostsListRequestSchema,
@@ -3105,6 +3105,156 @@ export const TerminalInputSchema = z.object({
   message: TerminalClientMessageSchema,
 });
 
+// ---------------------------------------------------------------------------
+// Groupon Desk: browser tabs hosted by the daemon (`browser.*`). A tab is a page of the daemon's
+// own browser on the Mac the agent runs on; every window of the person views it as a stream of
+// frames (binary opcode 0x20, `binary-frames/browser.ts`) and sends it input. Added for Groupon
+// Desk (fork of Paseo, Apache-2.0).
+// ---------------------------------------------------------------------------
+export const BrowserTabViewportSchema = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("responsive") }),
+  z.object({
+    mode: z.literal("fixed"),
+    width: z.number().int().positive().max(10_000),
+    height: z.number().int().positive().max(10_000),
+  }),
+]);
+
+export const BrowserTabPageSizeSchema = z.object({
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+});
+
+export const BrowserTabInfoSchema = z.object({
+  id: z.string(),
+  workspaceId: z.string(),
+  cwd: z.string().optional(),
+  url: z.string(),
+  title: z.string(),
+  isLoading: z.boolean(),
+  canGoBack: z.boolean(),
+  canGoForward: z.boolean(),
+  faviconUrl: z.string().nullable(),
+  lastError: z.string().nullable(),
+  viewport: BrowserTabViewportSchema,
+  pageSize: BrowserTabPageSizeSchema.nullable(),
+  createdAt: z.number(),
+});
+
+export const BrowserListTabsRequestSchema = z.object({
+  type: z.literal("browser.list_tabs.request"),
+  workspaceId: z.string(),
+  requestId: z.string(),
+});
+
+export const BrowserTabsSubscribeRequestSchema = z.object({
+  type: z.literal("browser.tabs.subscribe.request"),
+  workspaceId: z.string(),
+  requestId: z.string().optional(),
+});
+
+export const BrowserCreateTabRequestSchema = z.object({
+  type: z.literal("browser.create_tab.request"),
+  workspaceId: z.string(),
+  cwd: z.string().optional(),
+  url: z.string().optional(),
+  requestId: z.string(),
+});
+
+export const BrowserCloseTabRequestSchema = z.object({
+  type: z.literal("browser.close_tab.request"),
+  browserId: z.string(),
+  requestId: z.string(),
+});
+
+export const BrowserNavigateActionSchema = z.enum(["url", "back", "forward", "reload", "stop"]);
+
+export const BrowserNavigateRequestSchema = z.object({
+  type: z.literal("browser.navigate.request"),
+  browserId: z.string(),
+  action: BrowserNavigateActionSchema,
+  url: z.string().optional(),
+  requestId: z.string(),
+});
+
+export const BrowserSetViewportRequestSchema = z.object({
+  type: z.literal("browser.set_viewport.request"),
+  browserId: z.string(),
+  viewport: BrowserTabViewportSchema,
+  requestId: z.string(),
+});
+
+/** What a viewer can show: its pane in CSS pixels, its device scale, the JPEG quality it wants. */
+export const BrowserStreamViewerSchema = z.object({
+  width: z.number().int().positive().max(10_000),
+  height: z.number().int().positive().max(10_000),
+  deviceScaleFactor: z.number().positive().max(4).optional(),
+  quality: z.number().int().min(1).max(100).optional(),
+});
+
+export const BrowserStreamSubscribeRequestSchema = z.object({
+  type: z.literal("browser.stream.subscribe.request"),
+  browserId: z.string(),
+  viewer: BrowserStreamViewerSchema,
+  requestId: z.string(),
+});
+
+/** A viewer drew frame `seq`; the daemon sends it the next frame only after this. */
+export const BrowserStreamAckSchema = z.object({
+  type: z.literal("browser.stream.ack"),
+  browserId: z.string(),
+  seq: z.number().int().nonnegative(),
+});
+
+export const BrowserInputModifierSchema = z.enum(["Alt", "Control", "Meta", "Shift"]);
+
+/** Coordinates are CSS pixels of the page's viewport (the frame header carries its size). */
+export const BrowserInputEventSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("mouse"),
+    action: z.enum(["move", "down", "up"]),
+    x: z.number(),
+    y: z.number(),
+    button: z.enum(["left", "middle", "right", "none"]).optional(),
+    buttons: z.number().int().nonnegative().optional(),
+    clickCount: z.number().int().nonnegative().optional(),
+    modifiers: z.array(BrowserInputModifierSchema).optional(),
+  }),
+  z.object({
+    type: z.literal("wheel"),
+    x: z.number(),
+    y: z.number(),
+    deltaX: z.number(),
+    deltaY: z.number(),
+    modifiers: z.array(BrowserInputModifierSchema).optional(),
+  }),
+  z.object({
+    type: z.literal("key"),
+    action: z.enum(["down", "up"]),
+    key: z.string(),
+    code: z.string().optional(),
+    text: z.string().optional(),
+    modifiers: z.array(BrowserInputModifierSchema).optional(),
+    repeat: z.boolean().optional(),
+  }),
+  z.object({
+    type: z.literal("insert_text"),
+    text: z.string(),
+  }),
+  z.object({
+    type: z.literal("viewer_size"),
+    width: z.number().int().positive().max(10_000),
+    height: z.number().int().positive().max(10_000),
+    deviceScaleFactor: z.number().positive().max(4).optional(),
+  }),
+]);
+
+export const BrowserInputSchema = z.object({
+  type: z.literal("browser.input"),
+  browserId: z.string(),
+  event: BrowserInputEventSchema,
+});
+
 export const KillTerminalRequestSchema = z.object({
   type: z.literal("kill_terminal_request"),
   terminalId: z.string(),
@@ -3442,6 +3592,15 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   TerminalInputSchema,
   KillTerminalRequestSchema,
   CaptureTerminalRequestSchema,
+  BrowserListTabsRequestSchema,
+  BrowserTabsSubscribeRequestSchema,
+  BrowserCreateTabRequestSchema,
+  BrowserCloseTabRequestSchema,
+  BrowserNavigateRequestSchema,
+  BrowserSetViewportRequestSchema,
+  BrowserStreamSubscribeRequestSchema,
+  BrowserStreamAckSchema,
+  BrowserInputSchema,
   ChatCreateRequestSchema,
   ChatListRequestSchema,
   ChatInspectRequestSchema,
@@ -3585,6 +3744,8 @@ export const ServerVoiceCapabilitiesSchema = z.object({
 export const ServerCapabilitiesSchema = z
   .object({
     voice: ServerVoiceCapabilitiesSchema.optional(),
+    /** Groupon Desk: whether this daemon can open browser tabs of its own, and why not. */
+    browser: ServerCapabilityStateSchema.optional(),
   })
   .passthrough();
 
@@ -3644,6 +3805,8 @@ export const ServerInfoStatusPayloadSchema = z
         hubAgentRpc: z.boolean().optional(),
         // COMPAT(internalAgents): added in v0.9.0; remove gate after 2027-03-17.
         internalAgents: z.boolean().optional(),
+        /** Groupon Desk: the daemon hosts browser tabs (`browser.*`); without it the window has none. */
+        daemonBrowser: z.boolean().optional(),
         // COMPAT(internalWorkspaces): added in v0.9.0; remove gate after 2027-03-17.
         internalWorkspaces: z.boolean().optional(),
         backgroundWorkspaces: z.boolean().optional(),
@@ -6537,6 +6700,93 @@ export const TerminalsChangedSchema = z.object({
   }),
 });
 
+// Groupon Desk: the daemon's browser tabs, answers and pushes (`browser.*`).
+export const BrowserListTabsResponseSchema = z.object({
+  type: z.literal("browser.list_tabs.response"),
+  payload: z.object({
+    requestId: z.string(),
+    workspaceId: z.string(),
+    tabs: z.array(BrowserTabInfoSchema),
+    error: z.string().nullable(),
+  }),
+});
+
+export const BrowserTabsChangedSchema = z.object({
+  type: z.literal("browser.tabs.changed"),
+  payload: z.object({
+    requestId: z.string().optional(),
+    subscriptionId: z.string().optional(),
+    workspaceId: z.string(),
+    tabs: z.array(BrowserTabInfoSchema),
+  }),
+});
+
+export const BrowserCreateTabResponseSchema = z.object({
+  type: z.literal("browser.create_tab.response"),
+  payload: z.object({
+    requestId: z.string(),
+    tab: BrowserTabInfoSchema.nullable(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const BrowserCloseTabResponseSchema = z.object({
+  type: z.literal("browser.close_tab.response"),
+  payload: z.object({
+    requestId: z.string(),
+    browserId: z.string(),
+    success: z.boolean(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const BrowserNavigateResponseSchema = z.object({
+  type: z.literal("browser.navigate.response"),
+  payload: z.object({
+    requestId: z.string(),
+    browserId: z.string(),
+    success: z.boolean(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const BrowserSetViewportResponseSchema = z.object({
+  type: z.literal("browser.set_viewport.response"),
+  payload: z.object({
+    requestId: z.string(),
+    browserId: z.string(),
+    success: z.boolean(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const BrowserStreamSubscribeResponseSchema = z.object({
+  type: z.literal("browser.stream.subscribe.response"),
+  payload: z.union([
+    z.object({
+      browserId: z.string(),
+      slot: z.number().int().min(0).max(255),
+      subscriptionId: z.string().optional(),
+      error: z.null(),
+      requestId: z.string(),
+    }),
+    z.object({
+      browserId: z.string(),
+      error: z.string(),
+      requestId: z.string(),
+    }),
+  ]),
+});
+
+export const BrowserStreamEndedSchema = z.object({
+  type: z.literal("browser.stream.ended"),
+  payload: z.object({
+    browserId: z.string(),
+    subscriptionId: z.string().optional(),
+    reason: z.string(),
+  }),
+});
+
 export const CreateTerminalResponseSchema = z.object({
   type: z.literal("create_terminal_response"),
   payload: z.object({
@@ -7156,6 +7406,14 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   SubscribeTerminalResponseSchema,
   KillTerminalResponseSchema,
   CaptureTerminalResponseSchema,
+  BrowserListTabsResponseSchema,
+  BrowserTabsChangedSchema,
+  BrowserCreateTabResponseSchema,
+  BrowserCloseTabResponseSchema,
+  BrowserNavigateResponseSchema,
+  BrowserSetViewportResponseSchema,
+  BrowserStreamSubscribeResponseSchema,
+  BrowserStreamEndedSchema,
   TerminalStreamExitSchema,
   TerminalAttentionRequiredSchema,
   ChatCreateResponseSchema,
@@ -7621,6 +7879,29 @@ export type SubscribeTerminalRequest = z.infer<typeof SubscribeTerminalRequestSc
 export type SubscribeTerminalResponse = z.infer<typeof SubscribeTerminalResponseSchema>;
 export type UnsubscribeTerminalRequest = z.infer<typeof UnsubscribeTerminalRequestSchema>;
 export type TerminalInput = z.infer<typeof TerminalInputSchema>;
+export type BrowserTabViewport = z.infer<typeof BrowserTabViewportSchema>;
+export type BrowserTabInfo = z.infer<typeof BrowserTabInfoSchema>;
+export type BrowserNavigateAction = z.infer<typeof BrowserNavigateActionSchema>;
+export type BrowserInputEvent = z.infer<typeof BrowserInputEventSchema>;
+export type BrowserInputModifier = z.infer<typeof BrowserInputModifierSchema>;
+export type BrowserStreamViewer = z.infer<typeof BrowserStreamViewerSchema>;
+export type BrowserListTabsRequest = z.infer<typeof BrowserListTabsRequestSchema>;
+export type BrowserListTabsResponse = z.infer<typeof BrowserListTabsResponseSchema>;
+export type BrowserTabsSubscribeRequest = z.infer<typeof BrowserTabsSubscribeRequestSchema>;
+export type BrowserTabsChanged = z.infer<typeof BrowserTabsChangedSchema>;
+export type BrowserCreateTabRequest = z.infer<typeof BrowserCreateTabRequestSchema>;
+export type BrowserCreateTabResponse = z.infer<typeof BrowserCreateTabResponseSchema>;
+export type BrowserCloseTabRequest = z.infer<typeof BrowserCloseTabRequestSchema>;
+export type BrowserCloseTabResponse = z.infer<typeof BrowserCloseTabResponseSchema>;
+export type BrowserNavigateRequest = z.infer<typeof BrowserNavigateRequestSchema>;
+export type BrowserNavigateResponse = z.infer<typeof BrowserNavigateResponseSchema>;
+export type BrowserSetViewportRequest = z.infer<typeof BrowserSetViewportRequestSchema>;
+export type BrowserSetViewportResponse = z.infer<typeof BrowserSetViewportResponseSchema>;
+export type BrowserStreamSubscribeRequest = z.infer<typeof BrowserStreamSubscribeRequestSchema>;
+export type BrowserStreamSubscribeResponse = z.infer<typeof BrowserStreamSubscribeResponseSchema>;
+export type BrowserStreamAck = z.infer<typeof BrowserStreamAckSchema>;
+export type BrowserStreamEnded = z.infer<typeof BrowserStreamEndedSchema>;
+export type BrowserInput = z.infer<typeof BrowserInputSchema>;
 export type TerminalCell = z.infer<typeof TerminalCellSchema>;
 export type TerminalCursorStyle = z.infer<typeof TerminalCursorStyleSchema>;
 export type TerminalCursor = z.infer<typeof TerminalCursorSchema>;

@@ -1,7 +1,10 @@
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a daemon that hosts browser tabs shows them here as a remote view; without one, Paseo's unavailable state stays.
 import { useMemo } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
+import { useDaemonBrowserAvailable } from "@/desktop/browser/availability";
+import { RemoteBrowserPane } from "@/desktop/browser/remote/remote-browser-pane";
 
 interface BrowserPaneProps {
   browserId: string;
@@ -12,7 +15,23 @@ interface BrowserPaneProps {
   onFocusPane?: () => void;
 }
 
-export function BrowserPane({ browserId }: BrowserPaneProps) {
+export function BrowserPane(props: BrowserPaneProps) {
+  const daemonBrowserAvailable = useDaemonBrowserAvailable(props.serverId);
+  if (daemonBrowserAvailable) {
+    return (
+      <RemoteBrowserPane
+        browserId={props.browserId}
+        serverId={props.serverId}
+        workspaceId={props.workspaceId}
+        isInteractive={props.isInteractive}
+        onFocusPane={props.onFocusPane}
+      />
+    );
+  }
+  return <UnavailableBrowserPane browserId={props.browserId} />;
+}
+
+function UnavailableBrowserPane({ browserId }: Pick<BrowserPaneProps, "browserId">) {
   const { t } = useTranslation();
   const { theme } = useUnistyles();
   const titleStyle = useMemo(

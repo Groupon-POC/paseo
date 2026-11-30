@@ -1,3 +1,4 @@
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a workspace's browser tabs follow the daemon's list (opened elsewhere appears, closed elsewhere disappears, a pending open is not doubled).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@react-native-async-storage/async-storage", () => {
@@ -1772,6 +1773,110 @@ describe("workspace-layout-store actions", () => {
 
     layout = workspaceLayoutStore.getState().layoutByWorkspace[workspaceKey];
     expect(findPaneContainingTab(layout.root, "terminal_terminal-1")?.id).toBe("main");
+  });
+
+  describe("the daemon's browser tabs", () => {
+    const emptyBrowsers = {
+      agentsHydrated: true,
+      terminalsHydrated: true,
+      activeAgentIds: [],
+      autoOpenAgentIds: [],
+      knownTerminalIds: [],
+      standaloneTerminalIds: [],
+    };
+
+    it("opens a tab for a browser another window opened, without focusing it", () => {
+      const workspaceKey = createWorkspaceKey();
+      const store = workspaceLayoutStore.getState();
+      const agentTabId = store.openTab({
+        workspaceKey,
+        target: { kind: "agent", agentId: "agent-1" },
+        intent: "reveal",
+      });
+
+      store.reconcileTabs(workspaceKey, {
+        ...emptyBrowsers,
+        activeAgentIds: ["agent-1"],
+        autoOpenAgentIds: ["agent-1"],
+        browsersHydrated: true,
+        knownBrowserIds: ["browser-1"],
+        standaloneBrowserIds: ["browser-1"],
+      });
+
+      const layout = workspaceLayoutStore.getState().layoutByWorkspace[workspaceKey];
+      const pane = findPaneContainingTab(layout.root, "browser_browser-1");
+      expect(pane?.id).toBe("main");
+      expect(pane?.focusedTabId).toBe(agentTabId);
+    });
+
+    it("closes the tab of a browser the daemon no longer lists", () => {
+      const workspaceKey = createWorkspaceKey();
+      const store = workspaceLayoutStore.getState();
+      store.openTab({
+        workspaceKey,
+        target: { kind: "browser", browserId: "browser-1" },
+        intent: "reveal",
+      });
+
+      store.reconcileTabs(workspaceKey, {
+        ...emptyBrowsers,
+        browsersHydrated: true,
+        knownBrowserIds: [],
+        standaloneBrowserIds: [],
+      });
+
+      const layout = workspaceLayoutStore.getState().layoutByWorkspace[workspaceKey];
+      expect(findPaneContainingTab(layout.root, "browser_browser-1")).toBeNull();
+    });
+
+    it("leaves browser tabs alone until the daemon's list arrived, and on a window with its own webviews", () => {
+      const workspaceKey = createWorkspaceKey();
+      const store = workspaceLayoutStore.getState();
+      store.openTab({
+        workspaceKey,
+        target: { kind: "browser", browserId: "browser-1" },
+        intent: "reveal",
+      });
+
+      store.reconcileTabs(workspaceKey, {
+        ...emptyBrowsers,
+        browsersHydrated: false,
+        knownBrowserIds: [],
+        standaloneBrowserIds: ["browser-2"],
+      });
+      let layout = workspaceLayoutStore.getState().layoutByWorkspace[workspaceKey];
+      expect(findPaneContainingTab(layout.root, "browser_browser-1")?.id).toBe("main");
+      expect(findPaneContainingTab(layout.root, "browser_browser-2")?.id).toBe("main");
+
+      store.reconcileTabs(workspaceKey, emptyBrowsers);
+      layout = workspaceLayoutStore.getState().layoutByWorkspace[workspaceKey];
+      expect(findPaneContainingTab(layout.root, "browser_browser-1")?.id).toBe("main");
+    });
+
+    it("does not open a listed browser while this window's own open is pending", () => {
+      const workspaceKey = createWorkspaceKey();
+      const store = workspaceLayoutStore.getState();
+
+      store.reconcileTabs(workspaceKey, {
+        ...emptyBrowsers,
+        browsersHydrated: true,
+        knownBrowserIds: ["browser-1"],
+        standaloneBrowserIds: ["browser-1"],
+        hasActivePendingBrowserCreate: true,
+      });
+      let layout = workspaceLayoutStore.getState().layoutByWorkspace[workspaceKey];
+      expect(findPaneContainingTab(layout.root, "browser_browser-1")).toBeNull();
+
+      store.reconcileTabs(workspaceKey, {
+        ...emptyBrowsers,
+        browsersHydrated: true,
+        knownBrowserIds: ["browser-1"],
+        standaloneBrowserIds: ["browser-1"],
+        hasActivePendingBrowserCreate: false,
+      });
+      layout = workspaceLayoutStore.getState().layoutByWorkspace[workspaceKey];
+      expect(findPaneContainingTab(layout.root, "browser_browser-1")?.id).toBe("main");
+    });
   });
 
   it("keeps non-entity tabs in the focused explorer pane", () => {

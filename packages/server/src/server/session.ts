@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a person-facing text names Groupon Desk, not Paseo; a ticketless workspace from the work window gets its own branch, never the trunk; the groupon-desk built-in RPCs; a sent prompt's author rides to its user_message; a workspace being created reports its branch-naming step; a new agent learns that the worktree's setup still runs beside it, with its initial prompt or with the first prompt a hub or door sends later, and when it ends (`groupon/worktree-setup-state.ts`, `groupon/first-prompt-notice.ts`, `groupon/setup-notice-courier.ts`). Chats without a project: placed by their first message, kept under "No project", movable into a project with their conversation. A chat moves into another worktree of its own repository once its turn ends (`groupon/chat-relocation.ts`), on the agent's word or when its turn's edits all lie there (`groupon/worktree-follow.ts`) What a workspace's sessions changed, per repository (`groupon/session-changes.ts`) The window may read a file a session of the workspace edited in another repository. A title a hook or /rename gives a Claude session becomes its chat's at the end of a turn (`groupon/hook-title.ts`); a moved chat carries the Changes comparison its agent asked for, and a message that starts its next turn; an agent moves its own chat into another project, or out of every project (`desk_project`); the window learns which workspaces worked on their checkout's branch; a moved chat's workspace takes the chat's title; the git timeline reads a commit's or a push's details; the window reads the titles MCP servers give their tools (`groupon/mcp-tool-titles.ts`); the archive warning reads what a worktree has not committed yet (`groupon/uncommitted-stat.ts`). A browser host registers under the app's client id, so a reconnecting window keeps its tabs.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a person-facing text names Groupon Desk, not Paseo; a ticketless workspace from the work window gets its own branch, never the trunk; the groupon-desk built-in RPCs; a sent prompt's author rides to its user_message; a workspace being created reports its branch-naming step; a new agent learns that the worktree's setup still runs beside it, with its initial prompt or with the first prompt a hub or door sends later, and when it ends (`groupon/worktree-setup-state.ts`, `groupon/first-prompt-notice.ts`, `groupon/setup-notice-courier.ts`). Chats without a project: placed by their first message, kept under "No project", movable into a project with their conversation. A chat moves into another worktree of its own repository once its turn ends (`groupon/chat-relocation.ts`), on the agent's word or when its turn's edits all lie there (`groupon/worktree-follow.ts`) What a workspace's sessions changed, per repository (`groupon/session-changes.ts`) The window may read a file a session of the workspace edited in another repository. A title a hook or /rename gives a Claude session becomes its chat's at the end of a turn (`groupon/hook-title.ts`); a moved chat carries the Changes comparison its agent asked for, and a message that starts its next turn; an agent moves its own chat into another project, or out of every project (`desk_project`); the window learns which workspaces worked on their checkout's branch; a moved chat's workspace takes the chat's title; the git timeline reads a commit's or a push's details; the window reads the titles MCP servers give their tools (`groupon/mcp-tool-titles.ts`); the archive warning reads what a worktree has not committed yet (`groupon/uncommitted-stat.ts`). A browser host registers under the app's client id, so a reconnecting window keeps its tabs. The daemon's browser tabs (`browser.*`) go to the BrowserSessionController.
 import { type WorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
 import type { AgentMessageDelivery } from "./agent/agent-messages/index.js";
 import { AgentDirectory } from "./agent/directory.js";
@@ -50,6 +50,9 @@ import type {
   TerminalWorkspaceContributionChangedEvent,
 } from "../terminal/terminal-manager.js";
 import { TerminalSessionController } from "../terminal/terminal-session-controller.js";
+import { BrowserSessionController } from "../browser/browser-session-controller.js";
+import type { DaemonBrowserManager } from "../browser/daemon-browser-manager.js";
+import { DAEMON_BROWSER_HOST_ID } from "../browser/daemon-browser-host.js";
 import type { TerminalActivity } from "@getpaseo/protocol/terminal-activity";
 import type { BinaryFrame } from "@getpaseo/protocol/binary-frames/index";
 import { CursorError } from "./pagination/cursor.js";
@@ -655,6 +658,8 @@ export interface SessionOptions {
   sttLanguage?: string;
   tts: Resolvable<TextToSpeechProvider | null>;
   terminalManager: TerminalManager | null;
+  /** Groupon Desk: the daemon's own browser; absent, every `browser.*` request is refused. */
+  daemonBrowserManager?: DaemonBrowserManager | null;
   providerSnapshotManager: ProviderSnapshotManager;
   hubExecutionAgents?: HubExecutionAgents;
   hubRelationships?: HubRelationshipManagement;
@@ -920,6 +925,8 @@ export class Session {
   >();
   private readonly workspaceUpdateTails = new Map<string, Promise<void>>();
   private readonly terminalManager: TerminalManager | null;
+  private readonly browserController: BrowserSessionController;
+  private readonly daemonBrowserHosted: boolean;
   private readonly providerSnapshotManager: ProviderSnapshotManager;
   private readonly serviceProxy: ServiceProxySubsystem | null;
   private readonly scriptRuntimeStore: WorkspaceScriptRuntimeStore | null;
@@ -1228,6 +1235,8 @@ export class Session {
         "Git observations": this.workspaceGitObserver.getMetrics().subscriptionCount,
         "Terminal directories": this.terminalController.getMetrics().directorySubscriptionCount,
         "Terminal output": this.terminalController.getMetrics().streamSubscriptionCount,
+        "Browser tabs": this.browserController.getMetrics().tabsSubscriptionCount,
+        "Browser streams": this.browserController.getMetrics().streamSubscriptionCount,
       }),
       listProviderAvailability: () => this.agentManager.listProviderAvailability(),
       listAgents: () => this.agentManager.listAgents(),
@@ -1256,6 +1265,15 @@ export class Session {
       listTerminalWorkspaceRefs: () => this.listActiveWorkspaceRefs(),
       clientSupportsWrapReflow: (source) =>
         this.supportsForSource(CLIENT_CAPS.terminalReflowableSnapshot, source),
+      getClientBufferedAmount: (source) => this.getTransportBufferedAmount(source),
+    });
+    this.daemonBrowserHosted = Boolean(options.daemonBrowserManager);
+    this.browserController = new BrowserSessionController({
+      manager: options.daemonBrowserManager,
+      emit: (msg) => this.emit(msg),
+      hasBinaryChannel: () => this.onBinaryMessage !== null,
+      allowsPermission: (permission) => this.authorization.allowsPermission(permission),
+      sessionLogger: this.sessionLogger,
       getClientBufferedAmount: (source) => this.getTransportBufferedAmount(source),
     });
     this.agentDirectory = new AgentDirectory({
@@ -2555,6 +2573,14 @@ export class Session {
     respond = true,
   ): Promise<void> {
     if (!this.browserToolsBroker) throw new Error("Browser hosting is unavailable");
+    // Groupon Desk: the daemon's own browser keeps its host id, and while it hosts the browser a
+    // window's host comes only from the owner (the profile carries the owner's sign-ins).
+    if (this.clientId === DAEMON_BROWSER_HOST_ID) {
+      throw new Error("Browser host id is reserved for the daemon's own browser");
+    }
+    if (this.daemonBrowserHosted && !this.authorization.allowsPermission("daemon.manage")) {
+      throw new Error("Browser hosting from a window is only available to this Mac's owner");
+    }
     let unregister: (() => void) | undefined;
     const owner = this.delivery.begin("browser-host", undefined, () => unregister?.());
     try {
@@ -4005,7 +4031,11 @@ export class Session {
       case "workspace.script.stop.request":
         return this.handleWorkspaceScriptStopRequest(msg);
       default:
-        return this.terminalController.dispatch(msg, this.delivery);
+        // Groupon Desk: the daemon's browser tabs ride the same chain as terminals.
+        return (
+          this.terminalController.dispatch(msg, this.delivery) ??
+          this.browserController.dispatch(msg, this.delivery)
+        );
     }
   }
 
@@ -4075,6 +4105,8 @@ export class Session {
       await this.workspaceFilesSession.handleFileTransferFrame(binaryFrame.frame, source);
       return;
     }
+    // Groupon Desk: a browser frame only ever leaves the daemon; input arrives as `browser.input`.
+    if (binaryFrame.kind === "browser") return;
     this.terminalController.handleBinaryFrame(binaryFrame.frame, source);
   }
 
@@ -9691,6 +9723,7 @@ export class Session {
     this.providerCatalogSession.dispose();
 
     this.terminalController.dispose();
+    this.browserController.dispose();
 
     this.checkoutSession.cleanup();
 

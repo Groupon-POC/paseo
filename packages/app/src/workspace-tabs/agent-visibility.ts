@@ -1,3 +1,4 @@
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the tab snapshot carries the daemon's browser tabs beside the terminals.
 import type { Agent } from "@/stores/session-store";
 import type { WorkspaceTabSnapshot } from "@/stores/workspace-layout-actions";
 import { isWorkspaceRootAgent } from "@/subagents/policies";
@@ -93,6 +94,10 @@ export function buildWorkspaceTabSnapshot(input: {
   standaloneTerminalIds: Iterable<string>;
   hasActivePendingTerminalCreate: boolean;
   hasActivePendingDraftCreate: boolean;
+  browsersHydrated?: boolean;
+  knownBrowserIds?: Iterable<string>;
+  standaloneBrowserIds?: Iterable<string>;
+  hasActivePendingBrowserCreate?: boolean;
 }): WorkspaceTabSnapshot {
   return {
     agentsHydrated: input.agentsHydrated,
@@ -103,6 +108,12 @@ export function buildWorkspaceTabSnapshot(input: {
     standaloneTerminalIds: input.standaloneTerminalIds,
     hasActivePendingTerminalCreate: input.hasActivePendingTerminalCreate,
     hasActivePendingDraftCreate: input.hasActivePendingDraftCreate,
+    ...(input.browsersHydrated !== undefined ? { browsersHydrated: input.browsersHydrated } : {}),
+    ...(input.knownBrowserIds ? { knownBrowserIds: input.knownBrowserIds } : {}),
+    ...(input.standaloneBrowserIds ? { standaloneBrowserIds: input.standaloneBrowserIds } : {}),
+    ...(input.hasActivePendingBrowserCreate !== undefined
+      ? { hasActivePendingBrowserCreate: input.hasActivePendingBrowserCreate }
+      : {}),
   };
 }
 

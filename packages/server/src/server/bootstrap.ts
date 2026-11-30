@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the packaged work window's origin is groupon-desk://app; a workspace on a shared trunk is matched to no pull request; the reader of MCP tool titles starts and stops with the daemon; a schedule's worktree run keeps the branch the schedule named; the browser tools broker logs its hosts; the agent tools get the workspace label service.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the packaged work window's origin is groupon-desk://app; a workspace on a shared trunk is matched to no pull request; the reader of MCP tool titles starts and stops with the daemon; a schedule's worktree run keeps the branch the schedule named; the browser tools broker logs its hosts; the agent tools get the workspace label service. The daemon's own browser (DaemonBrowserManager) starts with the daemon, hosts the agent's browser tools and closes with it.
 import {
   createFinishSubscriptions,
   createFinishObservation,
@@ -164,6 +164,9 @@ import { resolveConfigFromPersisted, type CliConfigOverrides } from "./config.js
 import { resolvePaseoToolPolicy } from "./agent/paseo-tool-policy.js";
 import { BrowserToolsBroker } from "./browser-tools/broker.js";
 import { DaemonConfigBrowserToolsPolicy } from "./browser-tools/policy.js";
+import { DaemonBrowserManager } from "../browser/daemon-browser-manager.js";
+import { createDaemonBrowserHost } from "../browser/daemon-browser-host.js";
+import { createPlaywrightBrowserRuntime } from "../browser/playwright-runtime.js";
 import { WorkspaceGitServiceImpl } from "./workspace-git-service.js";
 import { isWorkspaceOnSharedTrunk } from "../groupon/shared-trunk.js";
 import { startMcpToolTitles, stopMcpToolTitles } from "../groupon/mcp-tool-titles.js";
@@ -645,6 +648,22 @@ export async function createPaseoDaemon(
   const browserToolsBroker = new BrowserToolsBroker({
     logger: logger.child({ module: "browser-tools" }),
   });
+  const daemonBrowserLogger = logger.child({ module: "daemon-browser" });
+  const daemonBrowserManager = new DaemonBrowserManager({
+    paseoHome: config.paseoHome,
+    logger: daemonBrowserLogger,
+    runtime: createPlaywrightBrowserRuntime({
+      paseoHome: config.paseoHome,
+      logger: daemonBrowserLogger,
+    }),
+  });
+  const unregisterDaemonBrowserHost = browserToolsBroker.registerClient(
+    createDaemonBrowserHost({
+      manager: daemonBrowserManager,
+      broker: browserToolsBroker,
+      logger: daemonBrowserLogger,
+    }),
+  );
   const pluginRuntime: PluginService = new PluginService(logger, daemonConfigStore, daemonVersion, {
     usageAgents: {
       hasAgent: (id) => agentManager.getAgent(id) !== null,
@@ -1835,6 +1854,7 @@ export async function createPaseoDaemon(
               pluginRuntime,
               orchestrationSkills,
               workspaceLabelService,
+              daemonBrowserManager,
             );
             pluginRuntime.bindPaseoSessionHost(wsServer);
             await pluginRuntime.start();
@@ -1940,6 +1960,10 @@ export async function createPaseoDaemon(
     await agentProviderRuntime.shutdown();
     await pluginRuntime.stopAllPlugins();
     terminalManager.killAll();
+    unregisterDaemonBrowserHost();
+    await daemonBrowserManager.close().catch((error) => {
+      logger.warn({ err: error }, "daemon_browser_close_failed");
+    });
     await speechService.stop();
     await scheduleService.stop().catch(() => undefined);
     await relayRuntime?.stop().catch(() => undefined);

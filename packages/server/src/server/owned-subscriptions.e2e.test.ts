@@ -1,3 +1,4 @@
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the window-host test drops the daemon's own resident browser host first.
 import { MockLoadTestAgentClient } from "./agent/providers/mock-load-test-agent.js";
 import { createPaseoApi } from "@getpaseo/client";
 import { execFileSync } from "node:child_process";
@@ -903,6 +904,8 @@ test("status-shaped operation replies use actual source request provenance", asy
 
 test("browser capability advertisement is passive and explicit hosts own command delivery", async () => {
   const daemon = await createTestPaseoDaemon({ mcpEnabled: false });
+  // Groupon Desk: the daemon's own browser is a resident host from boot; this is about windows.
+  daemon.daemon.browserToolsBroker.unregisterClient("daemon-browser");
   const peers: SubscriptionPeer[] = [];
   try {
     const capability = { hostKind: "QA browser", supportedCommands: ["list_tabs"] };

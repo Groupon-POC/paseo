@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a workspace a relaunch reopened that is gone leaves for the home page (useLeaveGoneRestoredWorkspace); the computer notice sits inset, closes with its X and says in plain words that the computer is not connected (WorkspaceComputerNotice). Back and forward through the tabs it showed (useWorkspaceTabHistory). Closing a chat's tab asks first in the window's own dialog (`groupon/close-chat-dialog.tsx`); its last chat takes the workspace along.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a workspace a relaunch reopened that is gone leaves for the home page (useLeaveGoneRestoredWorkspace); the computer notice sits inset, closes with its X and says in plain words that the computer is not connected (WorkspaceComputerNotice). Back and forward through the tabs it showed (useWorkspaceTabHistory). Closing a chat's tab asks first in the window's own dialog (`groupon/close-chat-dialog.tsx`); its last chat takes the workspace along. Browser tabs live in the daemon on the agent's Mac when it hosts them (`desktop/browser/availability.ts`): listed, opened and closed through `useWorkspaceBrowsers` and reconciled like terminals; the Electron webview path stays for an old daemon.
 import { useWorkspaceTabHistory } from "@/groupon/use-workspace-tab-history";
 import { useHostFeature } from "@/runtime/host-features";
 import {
@@ -141,6 +141,7 @@ import { rememberClosedChat } from "@/groupon/close-chat-model";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { removeResidentBrowserWebview } from "@/desktop/browser/resident-webviews";
 import { createWorkspaceBrowser, useBrowserStore } from "@/desktop/browser/store";
+import { useDaemonBrowserAvailable } from "@/desktop/browser/availability";
 import { getDesktopHost } from "@/desktop/host";
 import { buildProviderCommand } from "@/utils/provider-command-templates";
 import { generateDraftId } from "@/stores/draft-keys";
@@ -215,6 +216,10 @@ import { supportsDesktopPaneSplits, useIsCompactFormFactor } from "@/constants/l
 import { getIsElectron, isNative, isWeb } from "@/constants/platform";
 import { buildHostRootRoute, buildSettingsHostRoute } from "@/utils/host-routes";
 import { useWorkspaceTerminals } from "@/screens/workspace/terminals/use-workspace-terminals";
+import {
+  type BrowserTabDestination,
+  useWorkspaceBrowsers,
+} from "@/screens/workspace/browsers/use-workspace-browsers";
 import type { TerminalProfile } from "@getpaseo/protocol/messages";
 import {
   WorkspaceHeaderMenuDesktop,
@@ -308,21 +313,24 @@ function useSyncWorkspaceActiveBrowser(input: {
   workspaceLayout: WorkspaceLayout | null;
   isRouteFocused: boolean;
   workspaceId: string;
+  /** Off while the daemon hosts the tabs: the window has no webview to name. */
+  enabled: boolean;
 }) {
   const focusedBrowserId = useMemo(
     () => getFocusedBrowserId(input.workspaceLayout),
     [input.workspaceLayout],
   );
+  const enabled = input.enabled;
 
   useEffect(() => {
-    if (!getIsElectron()) {
+    if (!enabled || !getIsElectron()) {
       return;
     }
     void getDesktopHost()?.browser?.setWorkspaceActiveBrowser?.({
       workspaceId: input.workspaceId,
       browserId: focusedBrowserId,
     });
-  }, [focusedBrowserId, input.workspaceId]);
+  }, [enabled, focusedBrowserId, input.workspaceId]);
 }
 
 function WorkspaceDocumentTitleEffect({
@@ -940,6 +948,12 @@ function paneLocalPlacement(paneId: string | null | undefined): WorkspaceTabPlac
   return paneId ? { mode: "pane", paneId } : FOCUSED_PANE_PLACEMENT;
 }
 
+/** The "+" menu offers Browser where the daemon hosts tabs, else only in the Electron window. */
+function canCreateBrowserTab(daemonBrowserAvailable: boolean): boolean {
+  // COMPAT(daemonBrowser): remove the Electron webview path after 2027-06-01 once every hand hosts browser tabs.
+  return daemonBrowserAvailable || getIsElectron();
+}
+
 interface WorkspaceTerminalTabActionsInput {
   persistenceKey: string | null;
   openWorkspaceTabFocused: (
@@ -1272,6 +1286,49 @@ function WorkspaceScreenContent({
     onTerminalCreateQueued: handleTerminalCreateQueued,
     onTerminalCreateFailed: handleTerminalCreateFailed,
   });
+  const daemonBrowserAvailable = useDaemonBrowserAvailable(normalizedServerId);
+  const handleBrowserCreated = useCallback(
+    ({ browserId, destination }: { browserId: string; destination: BrowserTabDestination }) => {
+      if (!persistenceKey) {
+        return;
+      }
+      if (destination.kind === "replace") {
+        replaceWorkspaceTabTarget(persistenceKey, destination.tabId, {
+          kind: "browser",
+          browserId,
+        });
+        return;
+      }
+      openWorkspaceTabFocused(
+        persistenceKey,
+        { kind: "browser", browserId },
+        paneLocalPlacement(destination.paneId),
+      );
+    },
+    [openWorkspaceTabFocused, persistenceKey, replaceWorkspaceTabTarget],
+  );
+  const handleBrowserCreateQueued = useCallback(() => {
+    toast.show(t("workspace.browser.remote.queued"));
+  }, [t, toast]);
+  const {
+    browsersHydrated,
+    closeBrowserTab: closeDaemonBrowserTab,
+    createBrowserTab: createDaemonBrowserTab,
+    hasActivePendingBrowserCreate,
+    knownBrowserIds,
+    standaloneBrowserIds,
+  } = useWorkspaceBrowsers({
+    available: daemonBrowserAvailable,
+    client,
+    isConnected,
+    isRouteFocused,
+    normalizedServerId,
+    normalizedWorkspaceId,
+    workspaceDirectory,
+    onBrowserCreated: handleBrowserCreated,
+    onBrowserCreateQueued: handleBrowserCreateQueued,
+    onBrowserCreateFailed: handleTerminalCreateFailed,
+  });
   const { archiveAgent } = useArchiveAgent();
   const { ask: askCloseChat, element: closeChatDialog } = useCloseChatDialog();
 
@@ -1390,6 +1447,7 @@ function WorkspaceScreenContent({
     workspaceLayout,
     isRouteFocused,
     workspaceId: normalizedWorkspaceId,
+    enabled: !daemonBrowserAvailable,
   });
   const openWorkspaceTabInBackground = useCallback(
     (workspaceKey: string, target: WorkspaceTabTarget, placement?: WorkspaceTabPlacement) =>
@@ -1450,13 +1508,25 @@ function WorkspaceScreenContent({
       }
       if (input.target?.kind === "browser") {
         const { browserId } = input.target;
-        useBrowserStore.getState().removeBrowser(browserId);
-        removeResidentBrowserWebview(browserId);
-        void getDesktopHost()?.browser?.unregisterWorkspaceBrowser?.(browserId);
+        if (daemonBrowserAvailable) {
+          closeDaemonBrowserTab(browserId);
+        } else {
+          // COMPAT(daemonBrowser): remove the Electron webview path after 2027-06-01 once every hand hosts browser tabs.
+          useBrowserStore.getState().removeBrowser(browserId);
+          removeResidentBrowserWebview(browserId);
+          void getDesktopHost()?.browser?.unregisterWorkspaceBrowser?.(browserId);
+        }
       }
       closeWorkspaceTab(persistenceKey, normalizedTabId);
     },
-    [closeWorkspaceTab, hideWorkspaceAgent, persistenceKey, unpinWorkspaceAgent],
+    [
+      closeDaemonBrowserTab,
+      closeWorkspaceTab,
+      daemonBrowserAvailable,
+      hideWorkspaceAgent,
+      persistenceKey,
+      unpinWorkspaceAgent,
+    ],
   );
 
   const focusedPaneTabState = useMemo(
@@ -1603,9 +1673,22 @@ function WorkspaceScreenContent({
         hasActivePendingTerminalCreate:
           createTerminalMutation.isPending || pendingTerminalCreateInput !== null,
         hasActivePendingDraftCreate: hasActivePendingDraftCreateInWorkspace,
+        ...(daemonBrowserAvailable
+          ? {
+              browsersHydrated,
+              knownBrowserIds,
+              standaloneBrowserIds,
+              hasActivePendingBrowserCreate,
+            }
+          : {}),
       }),
     );
   }, [
+    browsersHydrated,
+    daemonBrowserAvailable,
+    hasActivePendingBrowserCreate,
+    knownBrowserIds,
+    standaloneBrowserIds,
     hasHydratedAgents,
     hasHydratedWorkspaceLayoutStore,
     pendingTerminalCreateInput,
@@ -1872,7 +1955,17 @@ function WorkspaceScreenContent({
 
   const handleCreateBrowserTab = useCallback(
     (input?: { paneId?: string }) => {
-      if (!persistenceKey || !getIsElectron()) {
+      if (!persistenceKey) {
+        return;
+      }
+      if (daemonBrowserAvailable) {
+        createDaemonBrowserTab({
+          destination: input?.paneId ? { kind: "open", paneId: input.paneId } : { kind: "open" },
+        });
+        return;
+      }
+      // COMPAT(daemonBrowser): remove the Electron webview path after 2027-06-01 once every hand hosts browser tabs.
+      if (!getIsElectron()) {
         return;
       }
       const { browserId } = createWorkspaceBrowser();
@@ -1882,7 +1975,7 @@ function WorkspaceScreenContent({
         paneLocalPlacement(input?.paneId),
       );
     },
-    [openWorkspaceTabFocused, persistenceKey],
+    [createDaemonBrowserTab, daemonBrowserAvailable, openWorkspaceTabFocused, persistenceKey],
   );
 
   const handleCreateNewTab = useCallback(
@@ -1925,15 +2018,35 @@ function WorkspaceScreenContent({
         });
         return;
       }
+      if (daemonBrowserAvailable) {
+        createDaemonBrowserTab({ destination });
+        return;
+      }
+      // COMPAT(daemonBrowser): remove the Electron webview path after 2027-06-01 once every hand hosts browser tabs.
       const { browserId } = createWorkspaceBrowser();
       openTarget({ kind: "browser", browserId });
     },
-    [createTerminal, createWorkspaceTab, persistenceKey, replaceWorkspaceTabTarget],
+    [
+      createDaemonBrowserTab,
+      createTerminal,
+      createWorkspaceTab,
+      daemonBrowserAvailable,
+      persistenceKey,
+      replaceWorkspaceTabTarget,
+    ],
   );
 
   const handleOpenUrlInBrowserTab = useCallback(
     (url: string) => {
-      if (!persistenceKey || !getIsElectron()) {
+      if (!persistenceKey) {
+        return;
+      }
+      if (daemonBrowserAvailable) {
+        createDaemonBrowserTab({ url, destination: { kind: "open" } });
+        return;
+      }
+      // COMPAT(daemonBrowser): remove the Electron webview path after 2027-06-01 once every hand hosts browser tabs.
+      if (!getIsElectron()) {
         return;
       }
       const { browserId } = createWorkspaceBrowser({ initialUrl: url });
@@ -1943,7 +2056,7 @@ function WorkspaceScreenContent({
         FOCUSED_PANE_PLACEMENT,
       );
     },
-    [openWorkspaceTabFocused, persistenceKey],
+    [createDaemonBrowserTab, daemonBrowserAvailable, openWorkspaceTabFocused, persistenceKey],
   );
 
   useDesktopBrowserNewTabRequests({
@@ -3350,7 +3463,7 @@ function WorkspaceScreenContent({
     () => createTerminalMutation.isPending || pendingTerminalCreateInput !== null,
     [createTerminalMutation.isPending, pendingTerminalCreateInput],
   );
-  const showCreateBrowserTab = getIsElectron();
+  const showCreateBrowserTab = canCreateBrowserTab(daemonBrowserAvailable);
   const newTabLauncher = useMemo<NewTabLauncher>(
     () => ({
       showChanges: isGitCheckout,

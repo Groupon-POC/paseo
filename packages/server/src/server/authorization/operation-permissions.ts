@@ -1,3 +1,4 @@
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the daemon's browser tabs (`browser.*`) read and write with workspace authority; the controller keeps them to the owner.
 import type { SessionInboundMessage, SessionOutboundMessage } from "../messages.js";
 import type { DaemonPermission } from "./index.js";
 
@@ -30,6 +31,15 @@ const INBOUND_PERMISSION = {
   "agent.timeline.list_prompts.request": "workspace.read",
   "agent.timeline.append.request": "workspace.write",
   "browser.host.register.request": ["workspace.write"],
+  "browser.list_tabs.request": "workspace.read",
+  "browser.tabs.subscribe.request": "workspace.read",
+  "browser.create_tab.request": "workspace.write",
+  "browser.close_tab.request": "workspace.write",
+  "browser.navigate.request": "workspace.write",
+  "browser.set_viewport.request": "workspace.write",
+  "browser.stream.subscribe.request": "workspace.read",
+  "browser.stream.ack": "workspace.read",
+  "browser.input": "workspace.write",
   "subscription.release.request": null,
   "session.events.set_subscription.request": ["workspace.read", "daemon.read", "hub.execute"],
   "agent.timeline.set_subscription.request": ["workspace.read", "hub.execute"],
@@ -255,6 +265,14 @@ const OUTBOUND_PERMISSION = {
   "agent.timeline.append.response": "workspace.write",
   "agent.timeline.replacement": ["workspace.read", "hub.execute"],
   "browser.host.register.response": ["workspace.write"],
+  "browser.list_tabs.response": "workspace.read",
+  "browser.tabs.changed": "workspace.read",
+  "browser.create_tab.response": "workspace.write",
+  "browser.close_tab.response": "workspace.write",
+  "browser.navigate.response": "workspace.write",
+  "browser.set_viewport.response": "workspace.write",
+  "browser.stream.subscribe.response": "workspace.read",
+  "browser.stream.ended": "workspace.read",
   "subscription.release.response": null,
   "session.events.set_subscription.response": ["workspace.read", "daemon.read", "hub.execute"],
   "agent.timeline.set_subscription.response": ["workspace.read", "hub.execute"],

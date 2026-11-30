@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): upsertTrustedOffer, a host from the hub's sealed pairing offer, over the hand's door or over Groupon's Core, with the daemon's password the hand sealed beside it; the window asks for Groupon's workspace placement (a ticketless workspace gets its own branch); no default localhost probe while manual hosts are off (it is a connection the policy does not allow, and no host is added by address). A window hosts browser tabs only for its own Mac's daemon (`groupon/browser-host-placement.ts`).
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): upsertTrustedOffer, a host from the hub's sealed pairing offer, over the hand's door or over Groupon's Core, with the daemon's password the hand sealed beside it; the window asks for Groupon's workspace placement (a ticketless workspace gets its own branch); no default localhost probe while manual hosts are off (it is a connection the policy does not allow, and no host is added by address). A window hosts browser tabs only for its own Mac's daemon (`groupon/browser-host-placement.ts`). A daemon that hosts browser tabs (`features.daemonBrowser`) gets no browser automation host from the window.
 import { watchdog } from "@/watchdog";
 import { createHostChannelTransport } from "@getpaseo/client/internal/hosts";
 import type { OwnedSubscription } from "@getpaseo/client";
@@ -700,7 +700,11 @@ function createDefaultDeps(
         queryClient,
         serverId: host.serverId,
       });
-      if (!browserAutomationCapabilities) {
+      // A daemon that hosts browser tabs is their automation host itself.
+      // COMPAT(daemonBrowser): remove the Electron webview path after 2027-06-01 once every hand hosts browser tabs.
+      const daemonHostsBrowser =
+        client.getLastServerInfoMessage()?.features?.daemonBrowser === true;
+      if (!browserAutomationCapabilities || daemonHostsBrowser) {
         return unmountServerData;
       }
       const unmountBrowserAutomation = mountBrowserHostOnThisMac({

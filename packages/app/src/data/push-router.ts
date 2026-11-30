@@ -1,6 +1,8 @@
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the workspace's daemon-hosted browser tabs (`browser.tabs.changed`) ride the same router as its terminals.
 import type { OwnedSubscription } from "@getpaseo/client";
 import type { Query, QueryCacheNotifyEvent, QueryClient, QueryKey } from "@tanstack/react-query";
 import type {
+  BrowserListTabsResponse,
   ListTerminalsResponse,
   MutableDaemonConfig,
   SessionOutboundMessage,
@@ -28,6 +30,8 @@ type SubscribeCheckoutDiffResponseMessage = Extract<
 >;
 type StatusMessage = Extract<SessionOutboundMessage, { type: "status" }>;
 type TerminalsChangedMessage = Extract<SessionOutboundMessage, { type: "terminals_changed" }>;
+type BrowserTabsChangedMessage = Extract<SessionOutboundMessage, { type: "browser.tabs.changed" }>;
+type BrowserListTabsPayload = BrowserListTabsResponse["payload"];
 type CheckoutDiffResponsePayload = SubscribeCheckoutDiffResponseMessage["payload"];
 type CheckoutDiffCachePayload = Omit<CheckoutDiffResponsePayload, "subscriptionId">;
 type ListTerminalsPayload = ListTerminalsResponse["payload"];
@@ -63,7 +67,18 @@ interface WorkspaceTerminalsRegistration extends WorkspaceTerminalsRoute {
   subscription: OwnedSubscription<TerminalsChangedMessage["payload"]>;
 }
 
-type ServerDataRoute = CheckoutDiffRoute | WorkspaceTerminalsRoute;
+interface WorkspaceBrowsersRoute {
+  domain: "workspaceBrowsers";
+  enabled: boolean;
+  serverId: string;
+  workspaceId: string;
+}
+
+interface WorkspaceBrowsersRegistration extends WorkspaceBrowsersRoute {
+  subscription: OwnedSubscription<BrowserTabsChangedMessage["payload"]>;
+}
+
+type ServerDataRoute = CheckoutDiffRoute | WorkspaceTerminalsRoute | WorkspaceBrowsersRoute;
 
 export interface ServerDataQueryMeta extends Record<string, unknown> {
   serverData: ServerDataRoute;
@@ -76,6 +91,7 @@ interface ServerDataPushClient {
   observeEvents: import("@getpaseo/client/internal/daemon-client").DaemonClient["observeEvents"];
   observeCheckoutDiff: import("@getpaseo/client/internal/daemon-client").DaemonClient["observeCheckoutDiff"];
   observeTerminals: import("@getpaseo/client/internal/daemon-client").DaemonClient["observeTerminals"];
+  observeBrowserTabs: import("@getpaseo/client/internal/daemon-client").DaemonClient["observeBrowserTabs"];
 }
 
 interface PushRouterInput {
@@ -87,6 +103,7 @@ interface PushRouterInput {
 interface ActiveServerDataSubscriptions {
   checkoutDiff: Map<string, CheckoutDiffRoute>;
   workspaceTerminals: Map<string, WorkspaceTerminalsRoute>;
+  workspaceBrowsers: Map<string, WorkspaceBrowsersRoute>;
 }
 
 interface ReconnectRepairPolicy {
@@ -129,6 +146,14 @@ const RECONNECT_REPAIR_POLICIES: ReconnectRepairPolicy[] = [
       });
     },
   },
+  {
+    domain: "workspaceBrowsers",
+    invalidate: ({ queryClient, serverId }) => {
+      void queryClient.invalidateQueries({
+        predicate: (query) => isQueryForServer(query.queryKey, "browsers", serverId),
+      });
+    },
+  },
 ];
 
 export function checkoutDiffPushRoute(input: {
@@ -163,6 +188,21 @@ export function workspaceTerminalsPushRoute(input: {
       serverId: input.serverId,
       cwd: input.cwd,
       ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+    },
+  };
+}
+
+export function workspaceBrowsersPushRoute(input: {
+  enabled: boolean;
+  serverId: string;
+  workspaceId: string;
+}): ServerDataQueryMeta {
+  return {
+    serverData: {
+      domain: "workspaceBrowsers",
+      enabled: input.enabled,
+      serverId: input.serverId,
+      workspaceId: input.workspaceId,
     },
   };
 }
@@ -216,30 +256,33 @@ export async function applyProvidersSnapshotUpdate(input: {
 export function mountServerDataPushRouter(input: PushRouterInput): () => void {
   const activeCheckoutDiffSubscriptions = new Map<string, CheckoutDiffRegistration>();
   const activeTerminalSubscriptions = new Map<string, WorkspaceTerminalsRegistration>();
+  const activeBrowserSubscriptions = new Map<string, WorkspaceBrowsersRegistration>();
+  const active: ActiveServerDataSubscriptions = {
+    checkoutDiff: activeCheckoutDiffSubscriptions,
+    workspaceTerminals: activeTerminalSubscriptions,
+    workspaceBrowsers: activeBrowserSubscriptions,
+  };
   let disposed = false;
 
-  function reconcileSubscriptions(
-    fallbackActive: ActiveServerDataSubscriptions = {
-      checkoutDiff: activeCheckoutDiffSubscriptions,
-      workspaceTerminals: activeTerminalSubscriptions,
-    },
-  ): void {
+  function reconcileSubscriptions(fallbackActive: ActiveServerDataSubscriptions = active): void {
     if (disposed) {
       return;
     }
 
     const desiredCheckoutDiffSubscriptions = new Map<string, CheckoutDiffRoute>();
     const desiredTerminalSubscriptions = new Map<string, WorkspaceTerminalsRoute>();
+    const desiredBrowserSubscriptions = new Map<string, WorkspaceBrowsersRoute>();
     for (const query of input.queryClient.getQueryCache().getAll()) {
-      const route = getActiveServerDataRoute(query, input.serverId, {
-        checkoutDiff: fallbackActive.checkoutDiff,
-        workspaceTerminals: fallbackActive.workspaceTerminals,
-      });
+      const route = getActiveServerDataRoute(query, input.serverId, fallbackActive);
       if (!route) {
         continue;
       }
       if (route.domain === "checkoutDiff") {
         desiredCheckoutDiffSubscriptions.set(route.subscriptionId, route);
+        continue;
+      }
+      if (route.domain === "workspaceBrowsers") {
+        desiredBrowserSubscriptions.set(route.workspaceId, route);
         continue;
       }
       desiredTerminalSubscriptions.set(workspaceTerminalSubscriptionKey(route), route);
@@ -258,23 +301,30 @@ export function mountServerDataPushRouter(input: PushRouterInput): () => void {
       desired: desiredTerminalSubscriptions,
       apply: (route, payload) =>
         applyTerminalsChanged({
-          activeCheckoutDiffSubscriptions,
-          activeTerminalSubscriptions,
+          active,
           queryClient: input.queryClient,
           serverId: input.serverId,
           route,
           message: { type: "terminals_changed", payload },
         }),
     });
+    reconcileBrowserSubscriptions({
+      active: activeBrowserSubscriptions,
+      client: input.client,
+      desired: desiredBrowserSubscriptions,
+      apply: (route, payload) =>
+        applyBrowserTabsChanged({
+          active,
+          queryClient: input.queryClient,
+          serverId: input.serverId,
+          route,
+          payload,
+        }),
+    });
   }
 
   const unsubscribeQueryCache = input.queryClient.getQueryCache().subscribe((event) => {
-    if (
-      !shouldReconcileSubscriptionsForCacheEvent(event, input.serverId, {
-        checkoutDiff: activeCheckoutDiffSubscriptions,
-        workspaceTerminals: activeTerminalSubscriptions,
-      })
-    ) {
+    if (!shouldReconcileSubscriptionsForCacheEvent(event, input.serverId, active)) {
       return;
     }
     reconcileSubscriptions();
@@ -319,6 +369,10 @@ export function mountServerDataPushRouter(input: PushRouterInput): () => void {
       void route.subscription.release().catch(console.error);
     }
     activeTerminalSubscriptions.clear();
+    for (const route of activeBrowserSubscriptions.values()) {
+      void route.subscription.release().catch(console.error);
+    }
+    activeBrowserSubscriptions.clear();
   };
 }
 
@@ -407,6 +461,42 @@ function reconcileTerminalSubscriptions(input: {
   }
 }
 
+function reconcileBrowserSubscriptions(input: {
+  active: Map<string, WorkspaceBrowsersRegistration>;
+  client: ServerDataPushClient;
+  desired: Map<string, WorkspaceBrowsersRoute>;
+  apply(route: WorkspaceBrowsersRoute, payload: BrowserTabsChangedMessage["payload"]): void;
+}): void {
+  for (const [key, current] of input.active) {
+    const desired = input.desired.get(key);
+    if (desired && areWorkspaceBrowsersRoutesEqual(current, desired)) continue;
+    input.active.delete(key);
+    void current.subscription.release().catch(console.error);
+  }
+  for (const [key, desired] of input.desired) {
+    if (input.active.has(key)) continue;
+    const subscription = input.client.observeBrowserTabs({ workspaceId: desired.workspaceId });
+    const registration = { ...desired, subscription };
+    input.active.set(key, registration);
+    const apply = (payload: BrowserTabsChangedMessage["payload"]) => {
+      if (input.active.get(key) === registration) input.apply(desired, payload);
+    };
+    subscription.subscribe({
+      snapshot: apply,
+      update: (message) => {
+        if (message.type === "browser.tabs.changed") apply(message.payload);
+      },
+      error: (error) => {
+        if (input.active.get(key) === registration) input.active.delete(key);
+        console.error("[server-data] observeBrowserTabs failed", {
+          workspaceId: desired.workspaceId,
+          error,
+        });
+      },
+    });
+  }
+}
+
 function applyDaemonConfigStatus(input: {
   queryClient: QueryClient;
   serverId: string;
@@ -454,18 +544,14 @@ function setCheckoutDiffPayload(input: {
 }
 
 function applyTerminalsChanged(input: {
-  activeCheckoutDiffSubscriptions: Map<string, CheckoutDiffRoute>;
-  activeTerminalSubscriptions: Map<string, WorkspaceTerminalsRoute>;
+  active: ActiveServerDataSubscriptions;
   queryClient: QueryClient;
   serverId: string;
   message: TerminalsChangedMessage;
   route: WorkspaceTerminalsRoute;
 }): void {
   for (const query of input.queryClient.getQueryCache().getAll()) {
-    const route = getActiveServerDataRoute(query, input.serverId, {
-      checkoutDiff: input.activeCheckoutDiffSubscriptions,
-      workspaceTerminals: input.activeTerminalSubscriptions,
-    });
+    const route = getActiveServerDataRoute(query, input.serverId, input.active);
     if (
       !route ||
       route.domain !== "workspaceTerminals" ||
@@ -482,6 +568,32 @@ function applyTerminalsChanged(input: {
       cwd: input.message.payload.cwd,
       terminals: matchingTerminals,
       requestId: current?.requestId ?? `terminals-changed-${Date.now()}`,
+    }));
+  }
+}
+
+function applyBrowserTabsChanged(input: {
+  active: ActiveServerDataSubscriptions;
+  queryClient: QueryClient;
+  serverId: string;
+  payload: BrowserTabsChangedMessage["payload"];
+  route: WorkspaceBrowsersRoute;
+}): void {
+  for (const query of input.queryClient.getQueryCache().getAll()) {
+    const route = getActiveServerDataRoute(query, input.serverId, input.active);
+    if (
+      !route ||
+      route.domain !== "workspaceBrowsers" ||
+      !areWorkspaceBrowsersRoutesEqual(route, input.route)
+    ) {
+      continue;
+    }
+    const tabs = input.payload.tabs.filter((tab) => tab.workspaceId === route.workspaceId);
+    input.queryClient.setQueryData<BrowserListTabsPayload>(query.queryKey, (current) => ({
+      workspaceId: route.workspaceId,
+      tabs,
+      error: null,
+      requestId: current?.requestId ?? `browser-tabs-changed-${Date.now()}`,
     }));
   }
 }
@@ -524,12 +636,32 @@ function getActiveRouteForQueryKey(input: {
       queryKey: input.queryKey,
       serverId: input.serverId,
     }) ??
+    getActiveBrowserRouteForQueryKey({
+      active: input.active.workspaceBrowsers,
+      queryKey: input.queryKey,
+      serverId: input.serverId,
+    }) ??
     getActiveCheckoutDiffRouteForQueryKey({
       active: input.active.checkoutDiff,
       queryKey: input.queryKey,
       serverId: input.serverId,
     })
   );
+}
+
+function getActiveBrowserRouteForQueryKey(input: {
+  active: Map<string, WorkspaceBrowsersRoute>;
+  queryKey: QueryKey;
+  serverId: string;
+}): WorkspaceBrowsersRoute | null {
+  if (!isQueryForServer(input.queryKey, "browsers", input.serverId)) {
+    return null;
+  }
+  const workspaceId = input.queryKey[2];
+  if (typeof workspaceId !== "string") {
+    return null;
+  }
+  return input.active.get(workspaceId) ?? null;
 }
 
 function getActiveTerminalRouteForQueryKey(input: {
@@ -611,7 +743,17 @@ function readServerDataRoute(value: Record<string, unknown>): ServerDataRoute | 
   const enabled = value.enabled;
   const serverId = value.serverId;
   const cwd = value.cwd;
-  if (typeof enabled !== "boolean" || typeof serverId !== "string" || typeof cwd !== "string") {
+  if (typeof enabled !== "boolean" || typeof serverId !== "string") {
+    return null;
+  }
+  if (domain === "workspaceBrowsers") {
+    const workspaceId = value.workspaceId;
+    if (typeof workspaceId !== "string") {
+      return null;
+    }
+    return { domain, enabled, serverId, workspaceId };
+  }
+  if (typeof cwd !== "string") {
     return null;
   }
 
@@ -705,6 +847,13 @@ function areWorkspaceTerminalsRoutesEqual(
     left.cwd === right.cwd &&
     left.workspaceId === right.workspaceId
   );
+}
+
+function areWorkspaceBrowsersRoutesEqual(
+  left: WorkspaceBrowsersRoute,
+  right: WorkspaceBrowsersRoute,
+): boolean {
+  return left.serverId === right.serverId && left.workspaceId === right.workspaceId;
 }
 
 function workspaceTerminalSubscriptionKey(route: WorkspaceTerminalsRoute): string {

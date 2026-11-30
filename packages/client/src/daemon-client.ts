@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): sendAgentMessage may name the prompt's author; a relay rollover reconnects at once, unannounced; archiving a workspace outwaits its worktree's removal. The reconnect back-off starts over only after a connection stayed up 30 s, so a server that drops each connection at once is retried ever more slowly (ENC-12144).
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): sendAgentMessage may name the prompt's author; a relay rollover reconnects at once, unannounced; archiving a workspace outwaits its worktree's removal. The reconnect back-off starts over only after a connection stayed up 30 s, so a server that drops each connection at once is retried ever more slowly (ENC-12144). The daemon's browser tabs: list, create, close, navigate, viewport, input, the frame stream (`browser.*`).
 import {
   HOST_ROUTE_OPCODE,
   encodeHostRouteFrame,
@@ -115,6 +115,16 @@ import type {
   CreateTerminalResponse,
   SubscribeTerminalResponse,
   SubscribeTerminalRequest,
+  BrowserCreateTabResponse,
+  BrowserCloseTabResponse,
+  BrowserInputEvent,
+  BrowserListTabsResponse,
+  BrowserNavigateAction,
+  BrowserNavigateResponse,
+  BrowserSetViewportResponse,
+  BrowserStreamSubscribeResponse,
+  BrowserStreamViewer,
+  BrowserTabViewport,
   CloseItemsResponse,
   KillTerminalResponse,
   CaptureTerminalResponse,
@@ -158,6 +168,7 @@ import {
   decodeFileTransferFrame,
   encodeFileTransferFrame,
   decodeTerminalStreamFrame,
+  decodeBrowserFrame,
   FileTransferOpcode,
   TerminalStreamOpcode,
   type FileTransferFrame,
@@ -182,6 +193,7 @@ import {
   normalizeProvidersSnapshotPayload,
 } from "./compat/normalize-provider-models.js";
 import { TerminalStreamRouter, type TerminalStreamEvent } from "./terminal-stream-router.js";
+import { BrowserStreamRouter, type BrowserStreamEvent } from "./browser-stream-router.js";
 import type {
   BrowserAutomationExecuteRequest,
   BrowserAutomationExecuteResponse,
@@ -340,6 +352,7 @@ export type {
 } from "./daemon-client-transport.js";
 
 export type { TerminalStreamEvent };
+export type { BrowserStreamEvent };
 
 export type ConnectionState =
   | { status: "idle" }
@@ -639,6 +652,13 @@ type ListTerminalsPayload = ListTerminalsResponse["payload"];
 type CreateTerminalPayload = CreateTerminalResponse["payload"];
 export type RenameTerminalResult = z.infer<typeof RenameTerminalResponseSchema>["payload"];
 type SubscribeTerminalPayload = SubscribeTerminalResponse["payload"];
+// Groupon Desk: the daemon's browser tabs.
+export type BrowserListTabsPayload = BrowserListTabsResponse["payload"];
+export type BrowserCreateTabPayload = BrowserCreateTabResponse["payload"];
+export type BrowserCloseTabPayload = BrowserCloseTabResponse["payload"];
+export type BrowserNavigatePayload = BrowserNavigateResponse["payload"];
+export type BrowserSetViewportPayload = BrowserSetViewportResponse["payload"];
+export type BrowserStreamSubscribePayload = BrowserStreamSubscribeResponse["payload"];
 type CloseItemsPayload = CloseItemsResponse["payload"];
 type KillTerminalPayload = KillTerminalResponse["payload"];
 type CaptureTerminalPayload = CaptureTerminalResponse["payload"];
@@ -1010,6 +1030,7 @@ type SetDaemonConfigResponse = Extract<
 type CorrelatedResponseMessage =
   | Extract<SessionOutboundMessage, { payload: { requestId: string } }>
   | Extract<SessionOutboundMessage, { type: "terminals_changed" }>
+  | Extract<SessionOutboundMessage, { type: "browser.tabs.changed" }>
   | GetDaemonConfigResponse
   | SetDaemonConfigResponse;
 type CorrelatedResponseType = CorrelatedResponseMessage["type"];
@@ -1350,6 +1371,7 @@ export class DaemonClient {
   private authFailureReasonValue: DaemonAuthFailureReason | null = null;
   private connectionState: ConnectionState = { status: "idle" };
   private readonly terminalStreams = new TerminalStreamRouter();
+  private readonly browserStreams = new BrowserStreamRouter();
   private pendingBinaryFileReads = new Map<string, PendingBinaryFileRead>();
   private activeBinaryFileTransfers = new Map<string, BinaryFileTransferState>();
   private completedBinaryFileReads = new Map<string, FileReadResult>();
@@ -1687,6 +1709,7 @@ export class DaemonClient {
     this.rejectPendingSendQueue(new Error("Daemon client closed"));
     this.rejectPingProbe(new Error("Daemon client closed"));
     this.terminalStreams.clearSlots();
+    this.browserStreams.clearSlots();
     this.lastServerInfoMessage = null;
     if (this.runtimeMetricsInterval) {
       clearInterval(this.runtimeMetricsInterval);
@@ -6361,6 +6384,188 @@ export class DaemonClient {
     this.sendSessionMessage({ type: "terminal_input", terminalId, message });
   }
 
+  // Groupon Desk: the daemon's browser tabs (`browser.*`). A tab lives in the daemon's own
+  // browser on its Mac; the window lists, opens, drives and watches it from anywhere.
+
+  observeBrowserTabs(input: {
+    workspaceId: string;
+    signal?: AbortSignal;
+  }): OwnedSubscription<CorrelatedResponsePayload<"browser.tabs.changed">> {
+    const { signal, ...query } = input;
+    return this.observe(
+      "browser.tabs.changed",
+      { type: "browser.tabs.subscribe.request", ...query },
+      { signal },
+    );
+  }
+
+  async listBrowserTabs(workspaceId: string, requestId?: string): Promise<BrowserListTabsPayload> {
+    const resolvedRequestId = this.createRequestId(requestId);
+    const message = SessionInboundMessageSchema.parse({
+      type: "browser.list_tabs.request",
+      workspaceId,
+      requestId: resolvedRequestId,
+    });
+    return this.sendCorrelatedRequest({
+      requestId: resolvedRequestId,
+      message,
+      responseType: "browser.list_tabs.response",
+      options: { skipQueue: true },
+    });
+  }
+
+  async createBrowserTab(
+    input: { workspaceId: string; cwd?: string; url?: string },
+    requestId?: string,
+  ): Promise<BrowserCreateTabPayload> {
+    const resolvedRequestId = this.createRequestId(requestId);
+    const message = SessionInboundMessageSchema.parse({
+      type: "browser.create_tab.request",
+      workspaceId: input.workspaceId,
+      ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
+      ...(input.url !== undefined ? { url: input.url } : {}),
+      requestId: resolvedRequestId,
+    });
+    return this.sendCorrelatedRequest({
+      requestId: resolvedRequestId,
+      message,
+      responseType: "browser.create_tab.response",
+      options: { skipQueue: true },
+    });
+  }
+
+  async closeBrowserTab(browserId: string, requestId?: string): Promise<BrowserCloseTabPayload> {
+    const resolvedRequestId = this.createRequestId(requestId);
+    const message = SessionInboundMessageSchema.parse({
+      type: "browser.close_tab.request",
+      browserId,
+      requestId: resolvedRequestId,
+    });
+    return this.sendCorrelatedRequest({
+      requestId: resolvedRequestId,
+      message,
+      responseType: "browser.close_tab.response",
+      options: { skipQueue: true },
+    });
+  }
+
+  async navigateBrowserTab(
+    browserId: string,
+    action: BrowserNavigateAction,
+    url?: string,
+    requestId?: string,
+  ): Promise<BrowserNavigatePayload> {
+    const resolvedRequestId = this.createRequestId(requestId);
+    const message = SessionInboundMessageSchema.parse({
+      type: "browser.navigate.request",
+      browserId,
+      action,
+      ...(url !== undefined ? { url } : {}),
+      requestId: resolvedRequestId,
+    });
+    return this.sendCorrelatedRequest({
+      requestId: resolvedRequestId,
+      message,
+      responseType: "browser.navigate.response",
+      options: { skipQueue: true },
+    });
+  }
+
+  async setBrowserTabViewport(
+    browserId: string,
+    viewport: BrowserTabViewport,
+    requestId?: string,
+  ): Promise<BrowserSetViewportPayload> {
+    const resolvedRequestId = this.createRequestId(requestId);
+    const message = SessionInboundMessageSchema.parse({
+      type: "browser.set_viewport.request",
+      browserId,
+      viewport,
+      requestId: resolvedRequestId,
+    });
+    return this.sendCorrelatedRequest({
+      requestId: resolvedRequestId,
+      message,
+      responseType: "browser.set_viewport.response",
+      options: { skipQueue: true },
+    });
+  }
+
+  /** Fire and forget, like terminal input: the daemon never answers one event. */
+  sendBrowserInput(browserId: string, event: BrowserInputEvent): void {
+    this.sendSessionMessage({ type: "browser.input", browserId, event });
+  }
+
+  /** The viewer drew frame `seq`; without the ack the daemon holds the next frame. */
+  ackBrowserFrame(browserId: string, seq: number): void {
+    this.sendSessionMessage({ type: "browser.stream.ack", browserId, seq });
+  }
+
+  /**
+   * The tab's pictures, one `BrowserStreamEvent` per frame, until released, aborted or the tab
+   * ends (`browser.stream.ended`). Mirrors `observeTerminal`: the response names the slot the
+   * binary frames carry.
+   */
+  observeBrowserStream(
+    browserId: string,
+    viewer: BrowserStreamViewer,
+    receive: (event: BrowserStreamEvent) => void,
+    options?: { signal?: AbortSignal; requestId?: string },
+  ): OwnedSubscription<BrowserStreamSubscribePayload> {
+    options?.signal?.throwIfAborted();
+    const observation = this.observe(
+      "browser.stream.subscribe.response",
+      { type: "browser.stream.subscribe.request", browserId, viewer },
+      options,
+    );
+    let detach = () => {};
+    let released = false;
+    const release = () => {
+      released = true;
+      detach();
+      options?.signal?.removeEventListener("abort", abort);
+      return observation.release();
+    };
+    const abort = () => {
+      void release().catch((error) =>
+        this.logger.error({ err: error }, "Browser stream release failed"),
+      );
+    };
+    options?.signal?.addEventListener("abort", abort, { once: true });
+    observation.subscribe({
+      snapshot: (payload) => {
+        detach();
+        if (released || options?.signal?.aborted || payload.error !== null) return;
+        const subscriptionId = payload.subscriptionId ?? observation.subscriptionId ?? "";
+        detach = this.browserStreams.attach(subscriptionId, browserId, payload.slot, (event) => {
+          if (released) return;
+          try {
+            receive(event);
+          } catch (error) {
+            this.logger.error({ err: error }, "Browser stream observer failed");
+          }
+        });
+      },
+      update: (message) => {
+        if (message.type === "browser.stream.ended") {
+          detach();
+          queueMicrotask(abort);
+        }
+      },
+      error: () => {
+        detach();
+      },
+    });
+    return {
+      get subscriptionId() {
+        return observation.subscriptionId;
+      },
+      ready: observation.ready,
+      subscribe: observation.subscribe,
+      release,
+    };
+  }
+
   async killTerminal(terminalId: string, requestId?: string): Promise<KillTerminalPayload> {
     const resolvedRequestId = this.createRequestId(requestId);
     const message = SessionInboundMessageSchema.parse({
@@ -6811,6 +7016,19 @@ export class DaemonClient {
       return true;
     }
 
+    const browserFrame = decodeBrowserFrame(rawBytes);
+    if (browserFrame) {
+      this.traceInstant("paseo.ws.message.inbound", {
+        envelopeType: "binary",
+        messageType: "browser",
+        opcode: String(browserFrame.opcode),
+      });
+      this.consecutiveLivenessFailures = 0;
+      this.browserStreams.handleFrame(browserFrame);
+      this.runtimeMetrics?.recordBinaryFrame("other", rawBytes.byteLength, 0);
+      return true;
+    }
+
     const frame = decodeTerminalStreamFrame(rawBytes);
     if (!frame) {
       return false;
@@ -7033,6 +7251,7 @@ export class DaemonClient {
     this.rejectPendingSendQueue(connectionError);
     this.rejectPingProbe(connectionError);
     this.terminalStreams.clearSlots();
+    this.browserStreams.clearSlots();
     this.lastServerInfoMessage = null;
   }
 

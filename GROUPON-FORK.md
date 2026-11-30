@@ -15,6 +15,7 @@ comment are listed here instead (Apache-2.0, section 4(b)):
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `packages/app/package.json`, `package-lock.json`                                                                                                                                                       | `tweetnacl` as the app's own dependency: a colleague's device opens a shared workspace's key from the NaCl box the owner's hand made                                                                                                                                                                                  |
 | `packages/server/package.json`, `packages/app/package.json` (development), `package-lock.json`                                                                                                         | `smol-toml`: the daemon reads and writes a project's config in `.groupon/desk.toml`; the app's end-to-end helpers write it                                                                                                                                                                                            |
+| `packages/server/package.json`, `package-lock.json`                                                                                                                                                    | `playwright-core` 1.58.2 (the root's installed version): the daemon's own browser for a workspace's browser tabs, section "A browser tab lives on the hand"                                                                                                                                                           |
 | `paseo.json` (removed)                                                                                                                                                                                 | This repository's own worktree setup and scripts moved to `.groupon/desk.toml`                                                                                                                                                                                                                                        |
 | `public-docs/mcp.md`, `skills/paseo/SKILL.md`                                                                                                                                                          | The `set_workspace_label` tool is listed (see the section on an agent labelling its chat)                                                                                                                                                                                                                             |
 | `packages/desktop/package.json`                                                                                                                                                                        | `productName` Groupon Desk Work                                                                                                                                                                                                                                                                                       |
@@ -1340,3 +1341,48 @@ attempt n waits `random() * min(60 s, 1 s * 2^n)`, at least a `Retry-After`, at 
   Every end counts as a failure, and a stream that stayed up 30 s starts the count over first, so a
   rollover or a redeploy reopens within a jittered second and a Core that refuses every stream is
   asked up to a minute apart. A close Paseo asked for on an open stream counts for nothing.
+
+## A browser tab lives on the hand, and every window sees the same one
+
+A workspace's Browser tab was an Electron webview inside one window with that window's profile
+(`persist:paseo-browser`), so a second Mac or the phone's web build had no tab, no control and no
+sign-in of it, and the agent's browser tools reached a window registered as host, so they failed
+on a Mac whose window was closed. Since 2026-11-30 (the monorepo's
+`_documentation/design/groupon-desk-browser-on-the-hand-design.md`, ENC-13734, ledger WW-110)
+the browser is the daemon's, like a terminal:
+
+- **The daemon** (`packages/server/src/browser/`): one headless Chromium through `playwright-core`
+  (`playwright-runtime.ts`: Google Chrome when installed, else Playwright's Chromium under
+  `PLAYWRIGHT_BROWSERS_PATH` or `<paseoHome>/browsers`, installed on first use), one persistent
+  profile at `<paseoHome>/browser-profile`, the tab registry at `<paseoHome>/browsers.json`
+  (`daemon-browser-manager.ts`: a tab outlives a restart, its page opens again on first use; a
+  listing never launches the browser). Each tab streams as JPEG frames from CDP's screencast, one
+  screencast per page shared by its viewers; input arrives as `browser.input` and becomes CDP
+  trusted input (`input-mapping.ts`). The agent's seventeen browser commands run in-process: the
+  Electron engine copied to `automation/` (its origin commit in each file's first line) over a
+  Playwright page (`playwright-tab-contents.ts`), registered in `BrowserToolsBroker` as a resident
+  host (`daemon-browser-host.ts`) that is chosen over any window. `browser-session-controller.ts`
+  answers a connection's `browser.*` requests, keeps its stream slots and paces frames by the
+  viewer's acknowledgements (one frame in flight per viewer, the newest kept, 1 s timeout, a socket
+  over 4 MiB unsent waits). Owner only: a session without `daemon.manage` gets "Browser tabs are
+  only available to this Mac's owner", because the profile carries the person's sign-ins.
+  `PASEO_BROWSER_TOOLS_ENABLED` overrides `daemon.browserTools.enabled`, so the hand switches the
+  agent's tools on. `server_info` carries `features.daemonBrowser` and `capabilities.browser`.
+- **The contract** (`packages/protocol`): `browser.list_tabs`, `browser.tabs.subscribe` answered by
+  `browser.tabs.changed`, `browser.create_tab`, `browser.close_tab`, `browser.navigate`,
+  `browser.set_viewport`, `browser.stream.subscribe` (a slot, like a terminal's),
+  `browser.stream.ack`, `browser.stream.ended`, `browser.input`; the frame is binary opcode `0x20`
+  (`binary-frames/browser.ts`). Every field is additive and optional on both sides.
+- **The client** (`packages/client`): `observeBrowserTabs`, `listBrowserTabs`, `createBrowserTab`,
+  `closeBrowserTab`, `navigateBrowserTab`, `setBrowserTabViewport`, `sendBrowserInput`,
+  `ackBrowserFrame`, `observeBrowserStream` (`browser-stream-router.ts` routes frames by slot).
+- **The window** (`packages/app`): the daemon's tabs are a replica query pushed by
+  `browser.tabs.changed` (`screens/workspace/browsers/`), opened and closed in every window by
+  `reconcileWorkspaceTabs` as terminals are; the one availability decision is
+  `desktop/browser/availability.ts` (`features.daemonBrowser` and the `daemon.manage` permission);
+  the remote pane (`desktop/browser/remote/`) serves web, Electron and native alike: a toolbar
+  (back, forward, reload or stop, the URL field, the device size menu, Open in your own browser,
+  "On <Mac>"), the picture letterboxed and never upscaled, pointer, wheel, key and paste input mapped
+  to the page's CSS pixels, each frame acknowledged after it is drawn. A daemon without the feature
+  keeps today's Electron webview path, tagged `COMPAT(daemonBrowser)`, planned out on 2027-06-01;
+  a window on such a daemon still registers as its browser automation host.

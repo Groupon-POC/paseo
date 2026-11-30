@@ -1,3 +1,4 @@
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a workspace's browser tabs reconcile with the daemon's list the way its terminals do (`knownBrowserIds`, `standaloneBrowserIds`).
 import invariant from "tiny-invariant";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import type { WorkspaceTab, WorkspaceTabTarget } from "@/workspace-tabs/model";
@@ -275,6 +276,11 @@ export interface WorkspaceTabSnapshot {
   standaloneTerminalIds: Iterable<string>;
   hasActivePendingTerminalCreate?: boolean;
   hasActivePendingDraftCreate?: boolean;
+  /** The daemon's browser tabs; absent while the window keeps its own Electron webviews. */
+  browsersHydrated?: boolean;
+  knownBrowserIds?: Iterable<string>;
+  standaloneBrowserIds?: Iterable<string>;
+  hasActivePendingBrowserCreate?: boolean;
 }
 
 export const DEFAULT_PANE_ID = "main";
@@ -2279,6 +2285,12 @@ function isTerminalTab(
   return tab.target.kind === "terminal";
 }
 
+function isBrowserTab(
+  tab: WorkspaceTab,
+): tab is WorkspaceTab & { target: { kind: "browser"; browserId: string } } {
+  return tab.target.kind === "browser";
+}
+
 function openEntityTabWithoutFocusing(input: {
   layout: WorkspaceLayout;
   target: WorkspaceTabTarget;
@@ -2344,9 +2356,10 @@ function collapseStaleEntityTabs(input: {
   snapshot: WorkspaceTabSnapshot;
   visibleAgentIds: Set<string>;
   knownTerminalIds: Set<string>;
+  knownBrowserIds: Set<string>;
   explorerSidebarPaneId: string | null;
 }): WorkspaceLayout {
-  const { snapshot, visibleAgentIds, knownTerminalIds } = input;
+  const { snapshot, visibleAgentIds, knownTerminalIds, knownBrowserIds } = input;
   let nextLayout = input.layout;
   for (const tab of collectAllTabs(nextLayout.root)) {
     if (isAgentTab(tab) && snapshot.agentsHydrated && !visibleAgentIds.has(tab.target.agentId)) {
@@ -2369,6 +2382,18 @@ function collapseStaleEntityTabs(input: {
           explorerSidebarPaneId: input.explorerSidebarPaneId,
         }) ?? nextLayout;
     }
+    if (
+      isBrowserTab(tab) &&
+      snapshot.browsersHydrated === true &&
+      !knownBrowserIds.has(tab.target.browserId)
+    ) {
+      nextLayout =
+        closeTabInLayout({
+          layout: nextLayout,
+          tabId: tab.tabId,
+          explorerSidebarPaneId: input.explorerSidebarPaneId,
+        }) ?? nextLayout;
+    }
   }
   return nextLayout;
 }
@@ -2379,6 +2404,8 @@ function addMissingEntityTabs(input: {
   representedAgentIds: Set<string>;
   standaloneTerminalIds: Set<string>;
   hasActivePendingTerminalCreate: boolean;
+  standaloneBrowserIds: Set<string>;
+  hasActivePendingBrowserCreate: boolean;
   hasActivePendingDraftCreate: boolean;
   explorerSidebarPaneId: string | null;
 }): WorkspaceLayout {
@@ -2387,6 +2414,8 @@ function addMissingEntityTabs(input: {
     representedAgentIds,
     standaloneTerminalIds,
     hasActivePendingTerminalCreate,
+    standaloneBrowserIds,
+    hasActivePendingBrowserCreate,
     hasActivePendingDraftCreate,
     explorerSidebarPaneId,
   } = input;
@@ -2397,6 +2426,9 @@ function addMissingEntityTabs(input: {
   );
   const currentTerminalIds = new Set(
     currentEntityTabs.filter(isTerminalTab).map((tab) => tab.target.terminalId),
+  );
+  const currentBrowserIds = new Set(
+    currentEntityTabs.filter(isBrowserTab).map((tab) => tab.target.browserId),
   );
 
   const sortedAutoOpenAgentIds = [...autoOpenAgentIds].sort();
@@ -2429,7 +2461,32 @@ function addMissingEntityTabs(input: {
       currentTerminalIds.add(terminalId);
     }
   }
+
+  if (!hasActivePendingBrowserCreate) {
+    for (const browserId of [...standaloneBrowserIds].sort()) {
+      if (currentBrowserIds.has(browserId)) {
+        continue;
+      }
+      nextLayout = openEntityTabWithoutFocusing({
+        layout: nextLayout,
+        target: { kind: "browser", browserId },
+        explorerSidebarPaneId,
+      });
+      currentBrowserIds.add(browserId);
+    }
+  }
   return nextLayout;
+}
+
+function resolveBrowserIdSets(snapshot: WorkspaceTabSnapshot): {
+  standaloneBrowserIds: Set<string>;
+  knownBrowserIds: Set<string>;
+} {
+  const standaloneBrowserIds = normalizeStringSet(snapshot.standaloneBrowserIds ?? []);
+  const knownBrowserIds = snapshot.knownBrowserIds
+    ? normalizeStringSet(snapshot.knownBrowserIds)
+    : standaloneBrowserIds;
+  return { standaloneBrowserIds, knownBrowserIds };
 }
 
 export function reconcileWorkspaceTabs(
@@ -2455,6 +2512,7 @@ export function reconcileWorkspaceTabs(
   const knownTerminalIds = snapshot.knownTerminalIds
     ? normalizeStringSet(snapshot.knownTerminalIds)
     : standaloneTerminalIds;
+  const { standaloneBrowserIds, knownBrowserIds } = resolveBrowserIdSets(snapshot);
   const visibleAgentIds = applyPinnedAndHidden({
     baseAgentIds: activeAgentIds,
     pinnedAgentIds,
@@ -2510,6 +2568,7 @@ export function reconcileWorkspaceTabs(
     snapshot,
     visibleAgentIds,
     knownTerminalIds,
+    knownBrowserIds,
     explorerSidebarPaneId: state.explorerSidebarPaneId,
   });
 
@@ -2519,6 +2578,8 @@ export function reconcileWorkspaceTabs(
     representedAgentIds,
     standaloneTerminalIds,
     hasActivePendingTerminalCreate: snapshot.hasActivePendingTerminalCreate ?? false,
+    standaloneBrowserIds,
+    hasActivePendingBrowserCreate: snapshot.hasActivePendingBrowserCreate ?? false,
     hasActivePendingDraftCreate: snapshot.hasActivePendingDraftCreate ?? false,
     explorerSidebarPaneId: state.explorerSidebarPaneId,
   });

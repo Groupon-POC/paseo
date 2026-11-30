@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the product's name where Paseo's stood, and the project config's file name (owner, 2026-10-20: no trace of Paseo a person meets). The desktop notifications switch (`settings.notifications.enabled`, `enabledHint`). The sidebar's Show New workspace toggle (`sidebar.display.showNewWorkspaceRows`). The sidebar's "More" row folding the header rows (`sidebar.actions.more`); the sidebar's Waiting status group.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the product's name where Paseo's stood, and the project config's file name (owner, 2026-10-20: no trace of Paseo a person meets). The desktop notifications switch (`settings.notifications.enabled`, `enabledHint`). The sidebar's Show New workspace toggle (`sidebar.display.showNewWorkspaceRows`). The sidebar's "More" row folding the header rows (`sidebar.actions.more`); the sidebar's Waiting status group. The remote browser tab's English text (`workspace.browser.remote`).
 import { en, type TranslationResources } from "./en";
 import { pluginSettings } from "./plugin-settings";
 
@@ -579,6 +579,16 @@ export const ptBR: TranslationResources = {
       },
     },
     browser: {
+      remote: {
+        connecting: "Connecting to the browser tab…",
+        disconnected: "This computer is not connected.",
+        closed: "This browser tab was closed on {{host}}.",
+        runsOn: "On {{host}}",
+        openExternal: "Open in your own browser",
+        dismissError: "Dismiss",
+        queued: "The browser tab opens when the workspace is ready.",
+        unavailableReason: "This computer cannot open browser tabs: {{reason}}",
+      },
       unavailable: {
         title: "O navegador é exclusivo do desktop",
         subtitle: "Abra este workspace no Electron para usar o navegador integrado.",

@@ -1,9 +1,11 @@
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the fake client answers the daemon's browser tab subscription; the browsers route is covered.
 import type { OwnedSubscription, SubscriptionObserver } from "@getpaseo/client";
 import { QueryClient, QueryObserver, skipToken } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import type { MutableDaemonConfig, SessionOutboundMessage } from "@getpaseo/protocol/messages";
 import { checkoutDiffQueryKey } from "@/git/query-keys";
 import { buildTerminalsQueryKey } from "@/screens/workspace/terminals/state";
+import { buildBrowsersQueryKey } from "@/screens/workspace/browsers/state";
 import { daemonConfigQueryKey } from "@/data/daemon-config";
 import { daemonPairingOfferQueryKey } from "@/data/daemon-pairing";
 import { providersSnapshotQueryKey } from "@/data/providers-snapshot";
@@ -11,6 +13,7 @@ import {
   checkoutDiffPushRoute,
   invalidateServerDataQueriesAfterReconnect,
   mountServerDataPushRouter,
+  workspaceBrowsersPushRoute,
   workspaceTerminalsPushRoute,
 } from "@/data/push-router";
 
@@ -25,12 +28,14 @@ type SubscribeCheckoutDiffResponseMessage = Extract<
 >;
 type StatusMessage = Extract<SessionOutboundMessage, { type: "status" }>;
 type TerminalsChangedMessage = Extract<SessionOutboundMessage, { type: "terminals_changed" }>;
+type BrowserTabsChangedMessage = Extract<SessionOutboundMessage, { type: "browser.tabs.changed" }>;
 type RouterMessage =
   | ProvidersSnapshotUpdateMessage
   | CheckoutDiffUpdateMessage
   | SubscribeCheckoutDiffResponseMessage
   | StatusMessage
-  | TerminalsChangedMessage;
+  | TerminalsChangedMessage
+  | BrowserTabsChangedMessage;
 type RouterMessageType = RouterMessage["type"];
 type RouterHandler = (message: RouterMessage) => void;
 type RouterClient = Parameters<typeof mountServerDataPushRouter>[0]["client"];
@@ -57,6 +62,8 @@ function createFakeClient(config: { rejectCheckoutDiffSubscribe?: boolean } = {}
   unsubscribeCheckoutDiffCalls: string[];
   subscribeTerminalCalls: Array<{ cwd: string; workspaceId?: string }>;
   unsubscribeTerminalCalls: Array<{ cwd: string; workspaceId?: string }>;
+  subscribeBrowserCalls: string[];
+  unsubscribeBrowserCalls: string[];
 } {
   const handlers: Record<RouterMessageType, RouterHandler[]> = {
     providers_snapshot_update: [],
@@ -64,6 +71,7 @@ function createFakeClient(config: { rejectCheckoutDiffSubscribe?: boolean } = {}
     subscribe_checkout_diff_response: [],
     status: [],
     terminals_changed: [],
+    "browser.tabs.changed": [],
   };
   const subscribeCheckoutDiffCalls: Array<{
     cwd: string;
@@ -73,6 +81,8 @@ function createFakeClient(config: { rejectCheckoutDiffSubscribe?: boolean } = {}
   const unsubscribeCheckoutDiffCalls: string[] = [];
   const subscribeTerminalCalls: Array<{ cwd: string; workspaceId?: string }> = [];
   const unsubscribeTerminalCalls: Array<{ cwd: string; workspaceId?: string }> = [];
+  const subscribeBrowserCalls: string[] = [];
+  const unsubscribeBrowserCalls: string[] = [];
 
   function on<K extends RouterMessageType>(
     type: K,
@@ -179,12 +189,30 @@ function createFakeClient(config: { rejectCheckoutDiffSubscribe?: boolean } = {}
           (message) => message.type === "terminals_changed" && message.payload.cwd === query.cwd,
         );
       },
+      observeBrowserTabs(input) {
+        subscribeBrowserCalls.push(input.workspaceId);
+        return observe(
+          {
+            workspaceId: input.workspaceId,
+            subscriptionId: `browser-${subscribeBrowserCalls.length}`,
+            requestId: "browsers",
+            tabs: [],
+          },
+          ["browser.tabs.changed"],
+          () => unsubscribeBrowserCalls.push(input.workspaceId),
+          (message) =>
+            message.type === "browser.tabs.changed" &&
+            message.payload.workspaceId === input.workspaceId,
+        );
+      },
     },
     emit,
     subscribeCheckoutDiffCalls,
     unsubscribeCheckoutDiffCalls,
     subscribeTerminalCalls,
     unsubscribeTerminalCalls,
+    subscribeBrowserCalls,
+    unsubscribeBrowserCalls,
   };
 }
 
@@ -541,6 +569,61 @@ describe("server data push router", () => {
     unsubscribeObserver();
 
     expect(fake.unsubscribeTerminalCalls).toEqual([{ cwd, workspaceId }]);
+
+    unmount();
+  });
+
+  it("subscribes active browser queries and replaces the cache with the daemon's tab list", () => {
+    const queryClient = new QueryClient();
+    const fake = createFakeClient();
+    const serverId = "server-1";
+    const workspaceId = "workspace-a";
+    const queryKey = buildBrowsersQueryKey(serverId, workspaceId);
+    const observer = new QueryObserver(queryClient, {
+      queryKey,
+      queryFn: skipToken,
+      enabled: true,
+      gcTime: Infinity,
+      staleTime: Infinity,
+      meta: workspaceBrowsersPushRoute({ enabled: true, serverId, workspaceId }),
+    });
+    const unsubscribeObserver = observer.subscribe(() => undefined);
+    const unmount = mountServerDataPushRouter({ client: fake.client, queryClient, serverId });
+
+    expect(fake.subscribeBrowserCalls).toEqual([workspaceId]);
+
+    const tab = {
+      id: "browser-a",
+      workspaceId,
+      url: "https://example.com/",
+      title: "Example",
+      isLoading: false,
+      canGoBack: false,
+      canGoForward: false,
+      faviconUrl: null,
+      lastError: null,
+      viewport: { mode: "responsive" as const },
+      pageSize: null,
+      createdAt: 1,
+    };
+    fake.emit({
+      type: "browser.tabs.changed",
+      payload: { workspaceId, tabs: [tab, { ...tab, id: "browser-b", workspaceId: "other" }] },
+    });
+
+    expect(queryClient.getQueryData(queryKey)).toEqual({
+      workspaceId,
+      tabs: [tab],
+      error: null,
+      requestId: expect.stringMatching(/^browser-tabs-changed-/),
+    });
+
+    fake.emit({ type: "browser.tabs.changed", payload: { workspaceId, tabs: [] } });
+    expect(queryClient.getQueryData(queryKey)).toMatchObject({ tabs: [] });
+
+    unsubscribeObserver();
+
+    expect(fake.unsubscribeBrowserCalls).toEqual([workspaceId]);
 
     unmount();
   });

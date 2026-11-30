@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the product's name wherever the English names it, the engine's included (owner, 2026-10-20: no trace of Paseo a person meets); the project config is .groupon/desk.toml. The desktop notifications switch (`settings.notifications.enabled`, `enabledHint`). The sidebar's Show New workspace toggle (`sidebar.display.showNewWorkspaceRows`). New workspace's isolation reads Local or Worktree. The sidebar's "More" row folding the header rows (`sidebar.actions.more`). The too-large diff state reads the owner's words (ENC-12144); the sidebar's Waiting status group.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the product's name wherever the English names it, the engine's included (owner, 2026-10-20: no trace of Paseo a person meets); the project config is .groupon/desk.toml. The desktop notifications switch (`settings.notifications.enabled`, `enabledHint`). The sidebar's Show New workspace toggle (`sidebar.display.showNewWorkspaceRows`). New workspace's isolation reads Local or Worktree. The sidebar's "More" row folding the header rows (`sidebar.actions.more`). The too-large diff state reads the owner's words (ENC-12144); the sidebar's Waiting status group. The remote browser tab (`workspace.browser.remote`).
 export const en = {
   paneFind: {
     connectionFailure: "Could not search this chat. Check the host connection and retry.",
@@ -571,6 +571,16 @@ export const en = {
       },
     },
     browser: {
+      remote: {
+        connecting: "Connecting to the browser tab…",
+        disconnected: "This computer is not connected.",
+        closed: "This browser tab was closed on {{host}}.",
+        runsOn: "On {{host}}",
+        openExternal: "Open in your own browser",
+        dismissError: "Dismiss",
+        queued: "The browser tab opens when the workspace is ready.",
+        unavailableReason: "This computer cannot open browser tabs: {{reason}}",
+      },
       unavailable: {
         title: "Browser is desktop-only",
         subtitle: "Open this workspace in Electron to use the built-in browser.",

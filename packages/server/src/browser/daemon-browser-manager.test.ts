@@ -7,6 +7,7 @@ import type pino from "pino";
 import {
   BROWSER_TABS_FILE_NAME,
   DaemonBrowserManager,
+  MAX_BROWSER_TABS,
   type DaemonBrowserScreencastFrame,
 } from "./daemon-browser-manager.js";
 import { FakeBrowserRuntime, flushTimers } from "./test-utils/fake-browser-runtime.js";
@@ -530,6 +531,155 @@ describe("the engine's view of a tab", () => {
     expect(image.getSize()).toEqual({ width: 1280, height: 800 });
     await manager.closeTab(tab.id);
     expect(contents.isDestroyed()).toBe(true);
+    await manager.close();
+  });
+});
+
+describe("review fixes", () => {
+  test("M1: frames reach a viewer once after several start and stop cycles", async () => {
+    const { manager, runtime } = createManager({ paseoHome: await createHome() });
+    const tab = await manager.createTab({ workspaceId: WORKSPACE_A });
+    const page = runtime.currentPages[0]!;
+    for (let cycle = 0; cycle < 2; cycle += 1) {
+      const handle = await manager.addScreencastViewer(tab.id, viewer().viewer);
+      await handle.remove();
+    }
+    const watcher = viewer();
+    await manager.addScreencastViewer(tab.id, watcher.viewer);
+
+    page.emitScreencastFrame({ width: 800, height: 600 });
+
+    expect(watcher.frames).toHaveLength(1);
+    expect(page.cdp.listenerCount("Page.screencastFrame")).toBe(1);
+    await manager.close();
+  });
+
+  test("M2: a screencast that fails to start leaves no viewer behind and no running state", async () => {
+    const { manager, runtime } = createManager({ paseoHome: await createHome() });
+    const tab = await manager.createTab({ workspaceId: WORKSPACE_A });
+    const page = runtime.currentPages[0]!;
+    page.cdp.failing.set("Page.startScreencast", new Error("Target closed"));
+    const watcher = viewer();
+
+    await expect(manager.addScreencastViewer(tab.id, watcher.viewer)).rejects.toThrow(
+      "Target closed",
+    );
+
+    page.emitScreencastFrame({ width: 800, height: 600 });
+    expect(watcher.frames).toEqual([]);
+    expect(manager.getLastScreencastFrame(tab.id)).toBeNull();
+    page.cdp.failing.delete("Page.startScreencast");
+    await manager.addScreencastViewer(tab.id, watcher.viewer);
+    expect(page.cdp.commandsNamed("Page.startScreencast")).toHaveLength(2);
+    page.emitScreencastFrame({ width: 800, height: 600 });
+    expect(watcher.frames).toHaveLength(1);
+    await manager.close();
+  });
+
+  test("M3: the newest frame is kept for a viewer joining later and dropped with the page", async () => {
+    const { manager, runtime } = createManager({ paseoHome: await createHome() });
+    const tab = await manager.createTab({ workspaceId: WORKSPACE_A });
+    const page = runtime.currentPages[0]!;
+    expect(manager.getLastScreencastFrame(tab.id)).toBeNull();
+    await manager.addScreencastViewer(tab.id, viewer().viewer);
+    page.emitScreencastFrame({ width: 800, height: 600 });
+    page.emitScreencastFrame({ width: 801, height: 600 });
+
+    expect(manager.getLastScreencastFrame(tab.id)).toMatchObject({ width: 801 });
+
+    runtime.launches[0]!.disconnect();
+    expect(manager.getLastScreencastFrame(tab.id)).toBeNull();
+    await manager.close();
+  });
+
+  test("M4: a tab closed while its page opens leaves no page behind", async () => {
+    const { manager, runtime } = createManager({ paseoHome: await createHome() });
+    await manager.createTab({ workspaceId: WORKSPACE_A });
+    const instance = runtime.launches[0]!;
+    let releasePage!: () => void;
+    instance.beforeNewPage = () =>
+      new Promise<void>((resolve) => {
+        releasePage = resolve;
+      });
+
+    const creating = manager.createTab({ workspaceId: WORKSPACE_A });
+    await flushTimers(10);
+    const opening = manager.listTabs(WORKSPACE_A)[1]!;
+    await manager.closeTab(opening.id);
+    releasePage();
+    await creating;
+
+    expect(instance.pages).toHaveLength(2);
+    expect(instance.pages[1]!.closed).toBe(true);
+    expect(manager.listTabs(WORKSPACE_A)).toHaveLength(1);
+    expect(manager.getTabContents(opening.id)).toBeNull();
+    await manager.close();
+  });
+
+  test("L1: an error page never becomes the tab's address, a stored foreign address becomes about:blank", async () => {
+    const paseoHome = await createHome();
+    const { manager, runtime } = createManager({ paseoHome });
+    const tab = await manager.createTab({ workspaceId: WORKSPACE_A, url: "https://a.test/" });
+    const page = runtime.currentPages[0]!;
+
+    page.emit("navigated", "chrome-error://chromewebdata/");
+    await flushTimers();
+    expect(manager.getTab(tab.id)?.url).toBe("https://a.test/");
+    await manager.close();
+
+    await writeFile(
+      path.join(paseoHome, BROWSER_TABS_FILE_NAME),
+      JSON.stringify({
+        version: 1,
+        tabs: [
+          {
+            browserId: "stored",
+            workspaceId: WORKSPACE_A,
+            url: "file:///etc/hosts",
+            viewport: { mode: "responsive" },
+            createdAt: 1,
+          },
+        ],
+      }),
+    );
+    const reloaded = createManager({ paseoHome });
+    expect(reloaded.manager.listTabs(WORKSPACE_A)).toEqual([
+      expect.objectContaining({ id: "stored", url: "about:blank" }),
+    ]);
+    await reloaded.manager.prepareTab("stored");
+    expect(reloaded.runtime.currentPages[0]!.navigations).toEqual([]);
+    await reloaded.manager.close();
+  });
+
+  test("L2: page metrics never exceed 10000 on a side", async () => {
+    const { manager, runtime } = createManager({ paseoHome: await createHome() });
+    const tab = await manager.createTab({ workspaceId: WORKSPACE_A });
+    await manager.setViewport(tab.id, { mode: "fixed", width: 20_000, height: 5 });
+    const cdp = runtime.currentPages[0]!.cdp;
+    expect(cdp.commandsNamed("Emulation.setDeviceMetricsOverride").at(-1)?.params).toMatchObject({
+      width: 10_000,
+      height: 5,
+    });
+    expect(manager.getTab(tab.id)?.pageSize).toEqual({ width: 10_000, height: 5 });
+    await manager.close();
+  });
+
+  test("L3: at most 24 tabs on one Mac, and a popup is closed at once", async () => {
+    const { manager, runtime } = createManager({ paseoHome: await createHome() });
+    for (let index = 0; index < MAX_BROWSER_TABS; index += 1) {
+      await manager.createTab({ workspaceId: WORKSPACE_A, url: "about:blank" });
+    }
+    await expect(manager.createTab({ workspaceId: WORKSPACE_B })).rejects.toThrow(
+      "Too many browser tabs open on this Mac (24); close one first",
+    );
+    expect(manager.listTabs(WORKSPACE_A)).toHaveLength(24);
+
+    const popup = runtime.currentPages[0]!.openPopup();
+    const second = runtime.currentPages[0]!.openPopup();
+    await flushTimers(5);
+    expect(popup.closed).toBe(true);
+    expect(second.closed).toBe(true);
+    expect(runtime.currentPages).toHaveLength(24);
     await manager.close();
   });
 });

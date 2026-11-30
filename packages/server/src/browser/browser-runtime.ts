@@ -23,6 +23,8 @@ export interface DaemonBrowserPageEvents {
   navigated: (url: string) => void;
   console: (message: DaemonBrowserConsoleMessage) => void;
   dialog: (dialog: DaemonBrowserDialog) => void;
+  /** The page opened another page (window.open, a target=_blank link). */
+  popup: (page: DaemonBrowserPage) => void;
 }
 
 /** One Chrome DevTools Protocol session, bound to one page. */

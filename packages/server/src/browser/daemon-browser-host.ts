@@ -15,7 +15,7 @@ import {
   executeAutomationCommand,
   type BrowserRegistry,
 } from "./automation/service.js";
-import { BlockedBrowserUrlError } from "./browser-url.js";
+import { BlockedBrowserUrlError, sanitizedErrorMessage } from "./browser-url.js";
 import { BrowserTabNotFoundError, type DaemonBrowserManager } from "./daemon-browser-manager.js";
 
 export const DAEMON_BROWSER_HOST_ID = "daemon-browser";
@@ -37,7 +37,7 @@ export function createDaemonBrowserHost(options: DaemonBrowserHostOptions): Brow
       const payload = await executeDaemonBrowserCommand(request, options.manager).catch(
         (error: unknown) => {
           options.logger.warn(
-            { err: error, command: request.command.command },
+            { error: sanitizedErrorMessage(error), command: request.command.command },
             "daemon_browser_command_failed",
           );
           return browserToolsFailure({

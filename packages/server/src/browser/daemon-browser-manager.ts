@@ -25,7 +25,12 @@ import type {
   DaemonBrowserRuntime,
   DaemonCdpSession,
 } from "./browser-runtime.js";
-import { loggableBrowserUrl, resolveBrowserTabUrl } from "./browser-url.js";
+import {
+  isAllowedBrowserUrl,
+  loggableBrowserUrl,
+  resolveBrowserTabUrl,
+  sanitizedErrorMessage,
+} from "./browser-url.js";
 import { viewerInputToCdp } from "./input-mapping.js";
 import { readJpegSize } from "./jpeg-size.js";
 import { createDaemonTabContents } from "./playwright-tab-contents.js";
@@ -60,6 +65,8 @@ const TABS_CHANGED_COALESCE_MS = 50;
 const MAX_CONSOLE_MESSAGES_PER_TAB = 200;
 const DEFAULT_PAGE_SIZE = { width: 1280, height: 800 };
 const MAX_DEVICE_SCALE_FACTOR = 2;
+const MAX_PAGE_DIMENSION = 10_000;
+export const MAX_BROWSER_TABS = 24;
 const FAVICON_SCRIPT =
   '(() => { const link = document.querySelector(\'link[rel~="icon"]\'); if (link && link.href) return link.href; return location.protocol.startsWith("http") ? new URL("/favicon.ico", location.href).href : null; })()';
 
@@ -122,6 +129,8 @@ interface ScreencastState {
   viewers: Map<symbol, DaemonBrowserScreencastViewer>;
   running: DaemonBrowserScreencastRequest | null;
   reconcile: Promise<void>;
+  /** The newest picture of the live page, what a viewer joining later sees at once. */
+  lastFrame: DaemonBrowserScreencastFrame | null;
 }
 
 interface TabState {
@@ -143,6 +152,8 @@ interface TabState {
   consoleMessages: BrowserAutomationConsoleLogEntry[];
   dialogCollectors: BrowserAutomationDialogEvent[][];
   screencast: ScreencastState;
+  /** Logged once per tab: popups are closed, the daemon's browser has one page per tab. */
+  popupRefused: boolean;
 }
 
 export class DaemonBrowserManager {
@@ -219,6 +230,11 @@ export class DaemonBrowserManager {
     cwd?: string;
     url?: string;
   }): Promise<BrowserTabInfo> {
+    if (this.tabs.size >= MAX_BROWSER_TABS) {
+      throw new Error(
+        `Too many browser tabs open on this Mac (${MAX_BROWSER_TABS}); close one first`,
+      );
+    }
     const url = resolveBrowserTabUrl(input.url);
     const record: PersistedTab = {
       browserId: randomUUID(),
@@ -342,7 +358,12 @@ export class DaemonBrowserManager {
     const key = Symbol("screencast-viewer");
     const current: DaemonBrowserScreencastViewer = { ...viewer };
     tab.screencast.viewers.set(key, current);
-    await this.reconcileScreencast(tab);
+    try {
+      await this.reconcileScreencast(tab);
+    } catch (error) {
+      tab.screencast.viewers.delete(key);
+      throw error;
+    }
     return {
       update: async (request) => {
         if (!tab.screencast.viewers.has(key)) return;
@@ -354,6 +375,11 @@ export class DaemonBrowserManager {
         await this.reconcileScreencast(tab);
       },
     };
+  }
+
+  /** The newest frame of a tab whose page is open and has been streamed; null otherwise. */
+  public getLastScreencastFrame(browserId: string): DaemonBrowserScreencastFrame | null {
+    return this.tabs.get(browserId)?.screencast.lastFrame ?? null;
   }
 
   /** Opens the tab's page when it is not open yet; false when no such tab exists. */
@@ -399,7 +425,7 @@ export class DaemonBrowserManager {
       },
       reportInputFailure: (error) =>
         this.logger.warn(
-          { err: error, browserId: tab.record.browserId },
+          { error: sanitizedErrorMessage(error), browserId: tab.record.browserId },
           "daemon_browser_input_failed",
         ),
     });
@@ -441,7 +467,13 @@ export class DaemonBrowserManager {
       lastUsedAt: record.createdAt,
       consoleMessages: [],
       dialogCollectors: [],
-      screencast: { viewers: new Map(), running: null, reconcile: Promise.resolve() },
+      popupRefused: false,
+      screencast: {
+        viewers: new Map(),
+        running: null,
+        reconcile: Promise.resolve(),
+        lastFrame: null,
+      },
     };
   }
 
@@ -482,7 +514,18 @@ export class DaemonBrowserManager {
         this.logger.warn({ path: this.tabsFile }, "daemon_browser_tabs_file_invalid");
         return [];
       }
-      return parsed.data.tabs;
+      const records: PersistedTab[] = [];
+      for (const record of parsed.data.tabs) {
+        if (!isAllowedBrowserUrl(record.url)) {
+          this.logger.warn(
+            { browserId: record.browserId, protocol: record.url.split(":")[0] },
+            "daemon_browser_persisted_url_refused",
+          );
+          record.url = "about:blank";
+        }
+        records.push(record);
+      }
+      return records;
     } catch {
       this.logger.warn({ path: this.tabsFile }, "daemon_browser_tabs_file_invalid");
       return [];
@@ -497,7 +540,10 @@ export class DaemonBrowserManager {
     this.persistQueue = this.persistQueue
       .then(() => writeJsonFileAtomic(this.tabsFile, snapshot))
       .catch((error) => {
-        this.logger.warn({ err: error, path: this.tabsFile }, "daemon_browser_tabs_persist_failed");
+        this.logger.warn(
+          { error: sanitizedErrorMessage(error), path: this.tabsFile },
+          "daemon_browser_tabs_persist_failed",
+        );
       });
   }
 
@@ -516,7 +562,10 @@ export class DaemonBrowserManager {
           try {
             listener();
           } catch (error) {
-            this.logger.warn({ err: error, workspaceId }, "daemon_browser_tabs_listener_failed");
+            this.logger.warn(
+              { error: sanitizedErrorMessage(error), workspaceId },
+              "daemon_browser_tabs_listener_failed",
+            );
           }
         }
       }, TABS_CHANGED_COALESCE_MS),
@@ -543,7 +592,7 @@ export class DaemonBrowserManager {
     this.browser = launch;
     launch.catch((error) => {
       if (this.browser === launch) this.browser = null;
-      this.logger.error({ err: error }, "daemon_browser_launch_failed");
+      this.logger.error({ error: sanitizedErrorMessage(error) }, "daemon_browser_launch_failed");
     });
     return launch;
   }
@@ -576,12 +625,18 @@ export class DaemonBrowserManager {
     const instance = await this.ensureBrowser();
     if (tab.closing) throw new BrowserTabNotFoundError(tab.record.browserId);
     const page = await instance.newPage();
+    if (tab.closing) {
+      await page.close().catch(() => undefined);
+      throw new BrowserTabNotFoundError(tab.record.browserId);
+    }
     try {
       const cdp = await page.createCdpSession();
+      if (tab.closing) throw new BrowserTabNotFoundError(tab.record.browserId);
       const live: LiveTab = { page, cdp, cdpQueue: new CdpSessionQueue() };
       tab.live = live;
       tab.lastError = null;
       this.attachPageListeners(tab, live);
+      cdp.on("Page.screencastFrame", (params) => this.handleScreencastFrame(tab, live, params));
       await cdp.send("Page.enable");
       await cdp.send("Emulation.setUserAgentOverride", { userAgent: instance.userAgent });
       await this.applyMetrics(tab, live);
@@ -600,7 +655,7 @@ export class DaemonBrowserManager {
     const stillLive = () => tab.live === live;
     live.page.on("navigated", (url) => {
       if (!stillLive()) return;
-      if (tab.record.url !== url) {
+      if (tab.record.url !== url && isAllowedBrowserUrl(url)) {
         tab.record.url = url;
         this.persist();
       }
@@ -658,6 +713,13 @@ export class DaemonBrowserManager {
       for (const collector of tab.dialogCollectors) collector.push(event);
       const settle = dialogAcceptValue(event.type) ? dialog.accept() : dialog.dismiss();
       void settle.catch(() => undefined);
+    });
+    live.page.on("popup", (popup) => {
+      if (!tab.popupRefused) {
+        tab.popupRefused = true;
+        this.logger.info({ browserId: tab.record.browserId }, "daemon_browser_popup_closed");
+      }
+      void popup.close().catch(() => undefined);
     });
   }
 
@@ -747,11 +809,11 @@ export class DaemonBrowserManager {
   private resolveMetrics(tab: TabState): { width: number; height: number; dpr: number } {
     const viewerDpr = tab.viewerSize?.deviceScaleFactor ?? 1;
     const dpr = Math.min(Math.max(viewerDpr, 1), MAX_DEVICE_SCALE_FACTOR);
-    if (tab.record.viewport.mode === "fixed") {
-      return { width: tab.record.viewport.width, height: tab.record.viewport.height, dpr };
-    }
-    const size = tab.viewerSize ?? DEFAULT_PAGE_SIZE;
-    return { width: size.width, height: size.height, dpr };
+    const size =
+      tab.record.viewport.mode === "fixed"
+        ? tab.record.viewport
+        : (tab.viewerSize ?? DEFAULT_PAGE_SIZE);
+    return { width: clampDimension(size.width), height: clampDimension(size.height), dpr };
   }
 
   private async applyMetrics(tab: TabState, live: LiveTab): Promise<void> {
@@ -788,7 +850,7 @@ export class DaemonBrowserManager {
     const run = tab.screencast.reconcile.then(() => this.applyScreencast(tab));
     tab.screencast.reconcile = run.catch((error) => {
       this.logger.warn(
-        { err: error, browserId: tab.record.browserId },
+        { error: sanitizedErrorMessage(error), browserId: tab.record.browserId },
         "daemon_browser_screencast_failed",
       );
     });
@@ -823,13 +885,10 @@ export class DaemonBrowserManager {
     ) {
       return;
     }
-    if (running) await live.cdp.send("Page.stopScreencast").catch(() => undefined);
-    if (!running) {
-      live.cdp.on("Page.screencastFrame", (params) =>
-        this.handleScreencastFrame(tab, live, params),
-      );
+    if (running) {
+      state.running = null;
+      await live.cdp.send("Page.stopScreencast").catch(() => undefined);
     }
-    state.running = desired;
     await live.page.bringToFront().catch(() => undefined);
     await live.cdp.send("Page.startScreencast", {
       format: "jpeg",
@@ -838,6 +897,7 @@ export class DaemonBrowserManager {
       maxHeight: desired.maxHeight,
       everyNthFrame: 1,
     });
+    if (tab.live === live) state.running = desired;
   }
 
   private handleScreencastFrame(
@@ -877,12 +937,13 @@ export class DaemonBrowserManager {
         : {}),
       timestamp: this.now(),
     };
+    tab.screencast.lastFrame = frame;
     for (const viewer of tab.screencast.viewers.values()) {
       try {
         viewer.onFrame(frame);
       } catch (error) {
         this.logger.warn(
-          { err: error, browserId: tab.record.browserId },
+          { error: sanitizedErrorMessage(error), browserId: tab.record.browserId },
           "daemon_browser_frame_listener_failed",
         );
       }
@@ -893,12 +954,13 @@ export class DaemonBrowserManager {
     const viewers = [...tab.screencast.viewers.values()];
     tab.screencast.viewers.clear();
     tab.screencast.running = null;
+    tab.screencast.lastFrame = null;
     for (const viewer of viewers) {
       try {
         viewer.onEnded(reason);
       } catch (error) {
         this.logger.warn(
-          { err: error, browserId: tab.record.browserId },
+          { error: sanitizedErrorMessage(error), browserId: tab.record.browserId },
           "daemon_browser_frame_listener_failed",
         );
       }
@@ -916,4 +978,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function numberOr(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function clampDimension(value: number): number {
+  return Math.min(Math.max(Math.round(value), 1), MAX_PAGE_DIMENSION);
 }

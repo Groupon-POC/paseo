@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-// Added for Groupon Desk (fork of Paseo, Apache-2.0): a browser tab opens through the daemon, waits for the computer, and reports a refusal.
+// Added for Groupon Desk (fork of Paseo, Apache-2.0): a browser tab opens through the daemon, waits for the computer, reports a refusal, and a closed tab stays closed against a stale list.
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
@@ -8,7 +8,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildBrowsersQueryKey } from "./state";
 import { useWorkspaceBrowsers } from "./use-workspace-browsers";
 
-vi.mock("@/data/query", () => ({ useReplicaQuery: () => ({ data: undefined, isSuccess: false }) }));
+const replica = vi.hoisted(() => ({
+  current: { data: undefined as unknown, isSuccess: false },
+}));
+vi.mock("@/data/query", () => ({ useReplicaQuery: () => replica.current }));
 vi.mock("@/data/push-router", () => ({ workspaceBrowsersPushRoute: () => ({}) }));
 
 const createdTab = {
@@ -57,7 +60,17 @@ function setup(overrides: { isConnected?: boolean; isRouteFocused?: boolean } = 
   };
 }
 const launch = { destination: { kind: "replace" as const, tabId: "new-tab" } };
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  replica.current = { data: undefined, isSuccess: false };
+});
+
+function listed(...tabs: (typeof createdTab)[]) {
+  replica.current = {
+    data: { workspaceId: "workspace-b", tabs, error: null, requestId: "r" },
+    isSuccess: true,
+  };
+}
 
 describe("workspace browser tabs through the daemon", () => {
   it("opens a tab on the daemon with the workspace's folder and the asked address", async () => {
@@ -118,16 +131,41 @@ describe("workspace browser tabs through the daemon", () => {
     expect(result.current.createError).toContain("not ready");
   });
 
-  it("drops a closed tab from the cache before the daemon answers", async () => {
-    const { result, close, queryClient } = setup();
-    act(() => result.current.createBrowserTab(launch));
-    await waitFor(() =>
-      expect(queryClient.getQueryData(buildBrowsersQueryKey("mac-b", "workspace-b"))).toBeTruthy(),
-    );
+  it("keeps a closed tab closed through a stale list, forgets it once the daemon confirms, and shows it when opened again", () => {
+    listed(createdTab);
+    const { result, rerender, input, close } = setup();
+    expect(result.current.knownBrowserIds).toEqual(["browser-1"]);
+
     act(() => result.current.closeBrowserTab("browser-1"));
-    expect(queryClient.getQueryData(buildBrowsersQueryKey("mac-b", "workspace-b"))).toMatchObject({
-      tabs: [],
-    });
     expect(close).toHaveBeenCalledWith("browser-1");
+    expect(result.current.tabs).toEqual([]);
+    expect(result.current.knownBrowserIds).toEqual([]);
+    expect(result.current.standaloneBrowserIds).toEqual([]);
+
+    listed(createdTab);
+    rerender(input);
+    expect(result.current.knownBrowserIds).toEqual([]);
+
+    listed();
+    rerender(input);
+    expect(result.current.knownBrowserIds).toEqual([]);
+
+    listed(createdTab);
+    rerender(input);
+    expect(result.current.knownBrowserIds).toEqual(["browser-1"]);
+    expect(result.current.tabsById.get("browser-1")).toBe(createdTab);
+  });
+
+  it("shows the tab again when the daemon refuses to close it", async () => {
+    listed(createdTab);
+    const { result, close, queryClient } = setup();
+    close.mockResolvedValueOnce({ success: false, error: "Tab is busy", browserId: "browser-1" });
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    act(() => result.current.closeBrowserTab("browser-1"));
+    expect(result.current.knownBrowserIds).toEqual([]);
+    await waitFor(() => expect(result.current.knownBrowserIds).toEqual(["browser-1"]));
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: buildBrowsersQueryKey("mac-b", "workspace-b"),
+    });
   });
 });

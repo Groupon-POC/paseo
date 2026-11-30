@@ -14,6 +14,7 @@ import {
   type DrawnFrameRect,
   type ViewerSize,
 } from "./remote-browser-input";
+import { createFrameUrlKeeper } from "./frame-url";
 import { startBrowserStream, type RemoteBrowserFrame } from "./stream";
 import {
   VIEWER_JPEG_QUALITY,
@@ -61,6 +62,12 @@ export function RemoteBrowserSurface({
   const deviceRef = useRef<{ width: number; height: number } | null>(null);
   const rectRef = useRef<DrawnFrameRect | null>(null);
   const streamingRef = useRef(false);
+  const frameUrlsRef = useRef(
+    createFrameUrlKeeper({
+      create: (blob) => URL.createObjectURL(blob),
+      revoke: (url) => URL.revokeObjectURL(url),
+    }),
+  );
   const pendingMoveRef = useRef<MouseEvent | null>(null);
   const [hasViewer, setHasViewer] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -92,9 +99,7 @@ export function RemoteBrowserSurface({
     const image = imageRef.current;
     if (!image) return;
     const type = frame.header.format === "png" ? "image/png" : "image/jpeg";
-    const url = URL.createObjectURL(new Blob([frame.bytes], { type }));
-    const previous = image.src;
-    image.src = url;
+    image.src = frameUrlsRef.current.show(new Blob([frame.bytes], { type }));
     try {
       await image.decode();
     } catch {
@@ -102,8 +107,13 @@ export function RemoteBrowserSurface({
     }
     deviceRef.current = { width: frame.header.deviceWidth, height: frame.header.deviceHeight };
     relayout();
-    if (previous.startsWith("blob:")) URL.revokeObjectURL(previous);
+    frameUrlsRef.current.shown();
   });
+
+  useEffect(() => {
+    const frameUrls = frameUrlsRef.current;
+    return () => frameUrls.dispose();
+  }, []);
 
   useEffect(() => {
     const host = hostRef.current;

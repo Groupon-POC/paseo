@@ -1102,3 +1102,45 @@ describe("BrowserToolsBroker resident host", () => {
     await again;
   });
 });
+
+describe("BrowserToolsBroker resident host id", () => {
+  test("a window registering under the resident host's id does not replace it", async () => {
+    const broker = createBroker();
+    const daemon = new FakeBrowserHostClient("daemon-browser", {
+      hostKind: "daemon browser",
+      resident: true,
+    });
+    broker.registerClient(daemon);
+    const impostor = new FakeBrowserHostClient("daemon-browser", { hostKind: "window" });
+
+    const unregister = broker.registerClient(impostor);
+    unregister();
+
+    expect(broker.getRegisteredClientCount()).toBe(1);
+    const pending = broker.execute({
+      workspaceId: "workspace-a",
+      command: { command: "new_tab", args: {} },
+    });
+    await Promise.resolve();
+    expect(daemon.receivedRequests.map((request) => request.command.command)).toEqual(["new_tab"]);
+    expect(impostor.receivedRequests).toEqual([]);
+    daemon.resolveLatestWith(broker, {
+      requestId: "ignored",
+      ok: true,
+      result: {
+        command: "new_tab",
+        browserId: BROWSER_ID,
+        workspaceId: "workspace-a",
+        url: "https://a.test/",
+      },
+    });
+    await pending;
+  });
+
+  test("a resident host replaces an earlier entry under its id", () => {
+    const broker = createBroker();
+    broker.registerClient(new FakeBrowserHostClient("daemon-browser"));
+    broker.registerClient(new FakeBrowserHostClient("daemon-browser", { resident: true }));
+    expect(broker.getRegisteredClientCount()).toBe(1);
+  });
+});

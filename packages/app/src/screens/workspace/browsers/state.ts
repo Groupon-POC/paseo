@@ -24,15 +24,30 @@ export function canListWorkspaceBrowsers(input: {
   );
 }
 
-export function removeBrowserFromPayload(browserId: string) {
-  return function updatePayload(
-    current: BrowserListTabsPayload | undefined,
-  ): BrowserListTabsPayload | undefined {
-    if (!current) {
-      return current;
+/**
+ * A tab this window closed stays hidden until a list from the daemon arrives without it: a push
+ * queued before the close still carries the old list, and must not bring the tab back. A list
+ * with the id after that confirmation is a tab opened again elsewhere, and shows.
+ */
+export function forgetConfirmedCloses(listedBrowserIds: readonly string[]) {
+  return function update(closedBrowserIds: Set<string>): Set<string> {
+    if (closedBrowserIds.size === 0) {
+      return closedBrowserIds;
     }
-    return { ...current, tabs: current.tabs.filter((tab) => tab.id !== browserId) };
+    const listed = new Set(listedBrowserIds);
+    const stillListed = [...closedBrowserIds].filter((browserId) => listed.has(browserId));
+    return stillListed.length === closedBrowserIds.size ? closedBrowserIds : new Set(stillListed);
   };
+}
+
+export function hideClosedBrowsers(
+  tabs: BrowserTabInfo[],
+  closedBrowserIds: ReadonlySet<string>,
+): BrowserTabInfo[] {
+  if (closedBrowserIds.size === 0) {
+    return tabs;
+  }
+  return tabs.filter((tab) => !closedBrowserIds.has(tab.id));
 }
 
 export function upsertCreatedBrowserPayload(input: {

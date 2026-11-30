@@ -52,6 +52,7 @@ import type {
 import { TerminalSessionController } from "../terminal/terminal-session-controller.js";
 import { BrowserSessionController } from "../browser/browser-session-controller.js";
 import type { DaemonBrowserManager } from "../browser/daemon-browser-manager.js";
+import { DAEMON_BROWSER_HOST_ID } from "../browser/daemon-browser-host.js";
 import type { TerminalActivity } from "@getpaseo/protocol/terminal-activity";
 import type { BinaryFrame } from "@getpaseo/protocol/binary-frames/index";
 import { CursorError } from "./pagination/cursor.js";
@@ -925,6 +926,7 @@ export class Session {
   private readonly workspaceUpdateTails = new Map<string, Promise<void>>();
   private readonly terminalManager: TerminalManager | null;
   private readonly browserController: BrowserSessionController;
+  private readonly daemonBrowserHosted: boolean;
   private readonly providerSnapshotManager: ProviderSnapshotManager;
   private readonly serviceProxy: ServiceProxySubsystem | null;
   private readonly scriptRuntimeStore: WorkspaceScriptRuntimeStore | null;
@@ -1265,6 +1267,7 @@ export class Session {
         this.supportsForSource(CLIENT_CAPS.terminalReflowableSnapshot, source),
       getClientBufferedAmount: (source) => this.getTransportBufferedAmount(source),
     });
+    this.daemonBrowserHosted = Boolean(options.daemonBrowserManager);
     this.browserController = new BrowserSessionController({
       manager: options.daemonBrowserManager,
       emit: (msg) => this.emit(msg),
@@ -2570,6 +2573,14 @@ export class Session {
     respond = true,
   ): Promise<void> {
     if (!this.browserToolsBroker) throw new Error("Browser hosting is unavailable");
+    // Groupon Desk: the daemon's own browser keeps its host id, and while it hosts the browser a
+    // window's host comes only from the owner (the profile carries the owner's sign-ins).
+    if (this.clientId === DAEMON_BROWSER_HOST_ID) {
+      throw new Error("Browser host id is reserved for the daemon's own browser");
+    }
+    if (this.daemonBrowserHosted && !this.authorization.allowsPermission("daemon.manage")) {
+      throw new Error("Browser hosting from a window is only available to this Mac's owner");
+    }
     let unregister: (() => void) | undefined;
     const owner = this.delivery.begin("browser-host", undefined, () => unregister?.());
     try {

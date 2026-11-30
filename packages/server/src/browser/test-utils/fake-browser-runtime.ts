@@ -131,6 +131,7 @@ export class FakePage implements DaemonBrowserPage {
     navigated: new Set(),
     console: new Set(),
     dialog: new Set(),
+    popup: new Set(),
   };
 
   public url(): string {
@@ -232,6 +233,13 @@ export class FakePage implements DaemonBrowserPage {
     }
   }
 
+  /** The page opened a popup; the fake popup is returned so a test sees whether it was closed. */
+  public openPopup(): FakePage {
+    const popup = new FakePage();
+    this.emit("popup", popup);
+    return popup;
+  }
+
   /** The page's own crash, as Chromium reports it. */
   public crash(): void {
     this.emit("crash");
@@ -290,9 +298,12 @@ export class FakeBrowserInstance implements DaemonBrowserInstance {
   public readonly userAgent = "Mozilla/5.0 (Macintosh) Chrome/131.0.0.0 Safari/537.36";
   public readonly pages: FakePage[] = [];
   public closed = false;
+  /** Awaited before a page is created, so a test can act while a page is still opening. */
+  public beforeNewPage: (() => Promise<void>) | null = null;
   private readonly disconnectedListeners: Array<() => void> = [];
 
   public async newPage(): Promise<DaemonBrowserPage> {
+    await this.beforeNewPage?.();
     const page = new FakePage();
     this.pages.push(page);
     return page;

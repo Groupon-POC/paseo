@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a host is keyed by its app's client id, so a window that reconnects takes its tabs back; every host registration and loss is logged with its tabs and the requests it ended; a resident host (the daemon's own browser) is chosen over every window host.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a host is keyed by its app's client id, so a window that reconnects takes its tabs back; every host registration and loss is logged with its tabs and the requests it ended; a resident host (the daemon's own browser) is chosen over every window host, and no window may register under its id.
 import { randomUUID } from "node:crypto";
 import {
   BrowserAutomationExecuteRequestSchema,
@@ -79,6 +79,15 @@ export class BrowserToolsBroker {
    * stranded meanwhile, are routed to it again.
    */
   public registerClient(client: BrowserHostClient): () => void {
+    const current = this.clients.get(client.id);
+    if (current?.client.resident === true && client.resident !== true) {
+      // Groupon Desk: the daemon's own host keeps its id; a window claiming it changes nothing.
+      this.logger?.info(
+        { browserHostId: client.id, hostKind: client.hostKind, hosts: this.clients.size },
+        "browser_host_registration_refused",
+      );
+      return () => {};
+    }
     this.unregisterClient(client.id, undefined, "replaced by a new registration");
     const registeredAt = ++this.registrationSequence;
     this.clients.set(client.id, {

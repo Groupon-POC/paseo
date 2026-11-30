@@ -5,7 +5,8 @@ import {
   browserTabLabel,
   buildBrowsersQueryKey,
   canListWorkspaceBrowsers,
-  removeBrowserFromPayload,
+  forgetConfirmedCloses,
+  hideClosedBrowsers,
   upsertCreatedBrowserPayload,
 } from "./state";
 
@@ -51,18 +52,19 @@ describe("browsers query state", () => {
     expect(canListWorkspaceBrowsers({ ...live, workspaceId: "" })).toBe(false);
   });
 
-  it("removes a closed tab and leaves an empty cache alone", () => {
-    const current = {
-      workspaceId: "workspace-a",
-      tabs: [tab({ id: "browser-a" }), tab({ id: "browser-b" })],
-      error: null,
-      requestId: "r1",
-    };
-    expect(removeBrowserFromPayload("browser-a")(current)).toEqual({
-      ...current,
-      tabs: [tab({ id: "browser-b" })],
-    });
-    expect(removeBrowserFromPayload("browser-a")(undefined)).toBeUndefined();
+  it("hides the tabs this window closed, and the same list when none are", () => {
+    const tabs = [tab({ id: "browser-a" }), tab({ id: "browser-b" })];
+    expect(hideClosedBrowsers(tabs, new Set(["browser-a"]))).toEqual([tab({ id: "browser-b" })]);
+    expect(hideClosedBrowsers(tabs, new Set())).toBe(tabs);
+  });
+
+  it("forgets a close once a list arrives without the tab, and keeps the set while it is listed", () => {
+    const closed = new Set(["browser-a", "browser-b"]);
+    expect(forgetConfirmedCloses(["browser-a", "browser-b", "browser-c"])(closed)).toBe(closed);
+    expect(forgetConfirmedCloses(["browser-b"])(closed)).toEqual(new Set(["browser-b"]));
+    expect(forgetConfirmedCloses([])(closed)).toEqual(new Set());
+    const empty = new Set<string>();
+    expect(forgetConfirmedCloses(["browser-a"])(empty)).toBe(empty);
   });
 
   it("adds a created tab in creation order, replacing a stale copy of itself", () => {

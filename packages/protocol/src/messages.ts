@@ -3115,8 +3115,8 @@ export const BrowserTabViewportSchema = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("responsive") }),
   z.object({
     mode: z.literal("fixed"),
-    width: z.number().int().positive(),
-    height: z.number().int().positive(),
+    width: z.number().int().positive().max(10_000),
+    height: z.number().int().positive().max(10_000),
   }),
 ]);
 
@@ -3186,9 +3186,9 @@ export const BrowserSetViewportRequestSchema = z.object({
 
 /** What a viewer can show: its pane in CSS pixels, its device scale, the JPEG quality it wants. */
 export const BrowserStreamViewerSchema = z.object({
-  width: z.number().int().positive(),
-  height: z.number().int().positive(),
-  deviceScaleFactor: z.number().positive().optional(),
+  width: z.number().int().positive().max(10_000),
+  height: z.number().int().positive().max(10_000),
+  deviceScaleFactor: z.number().positive().max(4).optional(),
   quality: z.number().int().min(1).max(100).optional(),
 });
 
@@ -3243,9 +3243,9 @@ export const BrowserInputEventSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("viewer_size"),
-    width: z.number().int().positive(),
-    height: z.number().int().positive(),
-    deviceScaleFactor: z.number().positive().optional(),
+    width: z.number().int().positive().max(10_000),
+    height: z.number().int().positive().max(10_000),
+    deviceScaleFactor: z.number().positive().max(4).optional(),
   }),
 ]);
 

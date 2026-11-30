@@ -40,6 +40,8 @@ interface Harness {
   dispatch(message: SessionInboundMessage): Promise<void>;
   messages: SessionOutboundMessage[];
   frames: BrowserStreamFrame[];
+  /** Messages and frames in the order they left, "message:<type>" and "frame:<seq>". */
+  order: string[];
   controller: BrowserSessionController;
   delivery: SessionDelivery;
   source: object;
@@ -54,23 +56,31 @@ function createHarness(options: {
 }): Harness {
   const messages: SessionOutboundMessage[] = [];
   const frames: BrowserStreamFrame[] = [];
+  const order: string[] = [];
   const buffered = { amount: 0 };
   const clock = { now: 10_000 };
   const source = {};
   const delivery = new SessionDelivery(
     (_source, message) => {
       messages.push(message);
+      order.push(`message:${message.type}`);
     },
     (_source, bytes) => {
       const frame = decodeBrowserFrame(bytes);
-      if (frame) frames.push(frame);
+      if (frame) {
+        frames.push(frame);
+        order.push(`frame:${frame.header.seq}`);
+      }
     },
   );
   delivery.attach(source, true);
   const controller = new BrowserSessionController({
     manager: options.manager,
     emit: (message) => {
-      if (!delivery.reply(message)) messages.push(message);
+      if (!delivery.reply(message)) {
+        messages.push(message);
+        order.push(`message:${message.type}`);
+      }
     },
     hasBinaryChannel: () => options.hasBinaryChannel ?? true,
     allowsPermission: (permission) => options.allowsPermission?.(permission) ?? true,
@@ -85,6 +95,7 @@ function createHarness(options: {
       }),
     messages,
     frames,
+    order,
     controller,
     delivery,
     source,
@@ -379,6 +390,40 @@ describe("streams", () => {
     expect(harness.frames).toHaveLength(2);
     page.emitScreencastFrame({ width: 803, height: 600 });
     expect(harness.frames[2]!.header).toMatchObject({ seq: 2, width: 803 });
+    await manager.close();
+  });
+
+  test("M3: a viewer joining a running screencast gets the newest frame right after its response", async () => {
+    const { manager, runtime } = await createManager();
+    const first = createHarness({ manager });
+    const { tab } = await openStream(first, manager);
+    const page = runtime.currentPages[0]!;
+    page.emitScreencastFrame({ width: 800, height: 600 });
+    page.emitScreencastFrame({ width: 801, height: 600 });
+
+    const late = createHarness({ manager });
+    await late.dispatch({
+      type: "browser.stream.subscribe.request",
+      browserId: tab.id,
+      viewer: { width: 800, height: 600 },
+      requestId: "late",
+    });
+
+    expect(late.order).toEqual(["message:browser.stream.subscribe.response", "frame:0"]);
+    expect(late.frames[0]!.header).toMatchObject({ seq: 0, width: 801 });
+    expect(first.frames).toHaveLength(1);
+    await manager.close();
+  });
+
+  test("M3: the first frame waits for the response, which always leaves first", async () => {
+    const { manager } = await createManager();
+    const harness = createHarness({ manager });
+    await openStream(harness, manager);
+    const subscribeIndex = harness.order.indexOf("message:browser.stream.subscribe.response");
+    expect(subscribeIndex).toBeGreaterThanOrEqual(0);
+    expect(harness.order.slice(0, subscribeIndex).some((entry) => entry.startsWith("frame:"))).toBe(
+      false,
+    );
     await manager.close();
   });
 

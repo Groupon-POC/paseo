@@ -9,7 +9,8 @@ import {
   buildBrowsersQueryKey,
   canListWorkspaceBrowsers,
   type BrowserListTabsPayload,
-  removeBrowserFromPayload,
+  forgetConfirmedCloses,
+  hideClosedBrowsers,
   upsertCreatedBrowserPayload,
 } from "@/screens/workspace/browsers/state";
 
@@ -129,7 +130,18 @@ export function useWorkspaceBrowsers(input: UseWorkspaceBrowsersInput) {
       return await client.listBrowserTabs(normalizedWorkspaceId);
     },
   });
-  const tabs = query.data?.tabs ?? EMPTY_TABS;
+  const listedTabs = query.data?.tabs ?? EMPTY_TABS;
+  const [closedBrowserIds, setClosedBrowserIds] = useState<Set<string>>(() => new Set());
+  useEffect(() => {
+    setClosedBrowserIds(new Set());
+  }, [normalizedServerId, normalizedWorkspaceId]);
+  useEffect(() => {
+    setClosedBrowserIds(forgetConfirmedCloses(listedTabs.map((tab) => tab.id)));
+  }, [listedTabs]);
+  const tabs = useMemo(
+    () => hideClosedBrowsers(listedTabs, closedBrowserIds),
+    [closedBrowserIds, listedTabs],
+  );
   const tabsById = useMemo(() => new Map(tabs.map((tab) => [tab.id, tab] as const)), [tabs]);
   const knownBrowserIds = useMemo(() => tabs.map((tab) => tab.id), [tabs]);
 
@@ -214,16 +226,17 @@ export function useWorkspaceBrowsers(input: UseWorkspaceBrowsersInput) {
 
   const closeBrowserTab = useCallback(
     (browserId: string) => {
-      queryClient.setQueryData<BrowserListTabsPayload>(
-        queryKey,
-        removeBrowserFromPayload(browserId),
-      );
+      setClosedBrowserIds((current) => new Set(current).add(browserId));
       if (!client) return;
       void (async () => {
         const payload = await client.closeBrowserTab(browserId);
-        if (!payload.success) {
-          await queryClient.invalidateQueries({ queryKey });
-        }
+        if (payload.success) return;
+        setClosedBrowserIds((current) => {
+          const next = new Set(current);
+          next.delete(browserId);
+          return next;
+        });
+        await queryClient.invalidateQueries({ queryKey });
       })();
     },
     [client, queryClient, queryKey],

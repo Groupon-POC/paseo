@@ -169,3 +169,36 @@ describe("daemon browser tabs protocol", () => {
     });
   });
 });
+
+describe("daemon browser tabs protocol: size ceilings", () => {
+  test("a viewport, a viewer and a viewer_size over 10000 pixels are refused", () => {
+    expect(
+      SessionInboundMessageSchema.safeParse({
+        type: "browser.set_viewport.request",
+        browserId: "b",
+        viewport: { mode: "fixed", width: 10_001, height: 100 },
+        requestId: "r",
+      }).success,
+    ).toBe(false);
+    expect(
+      SessionInboundMessageSchema.safeParse({
+        type: "browser.stream.subscribe.request",
+        browserId: "b",
+        viewer: { width: 100, height: 20_000 },
+        requestId: "r",
+      }).success,
+    ).toBe(false);
+    expect(
+      BrowserInputEventSchema.safeParse({
+        type: "viewer_size",
+        width: 100,
+        height: 100,
+        deviceScaleFactor: 8,
+      }).success,
+    ).toBe(false);
+    expect(
+      BrowserInputEventSchema.safeParse({ type: "viewer_size", width: 10_000, height: 10_000 })
+        .success,
+    ).toBe(true);
+  });
+});

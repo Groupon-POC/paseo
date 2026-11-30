@@ -221,6 +221,11 @@ function adaptPage(page: Page): DaemonBrowserPage {
         case "dialog":
           page.on("dialog", listener as DaemonBrowserPageEvents["dialog"]);
           return;
+        case "popup":
+          page.on("popup", (popup) => {
+            (listener as DaemonBrowserPageEvents["popup"])(adaptPage(popup));
+          });
+          return;
         case "load":
           page.on("load", listener as () => void);
           return;

@@ -47,6 +47,15 @@ export function assertAllowedBrowserUrl(url: string): string {
   return url;
 }
 
+export function isAllowedBrowserUrl(url: string): boolean {
+  try {
+    assertAllowedBrowserUrl(url);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function resolveBrowserTabUrl(value: string | null | undefined): string {
   return assertAllowedBrowserUrl(normalizeBrowserUrl(value));
 }
@@ -59,4 +68,15 @@ export function loggableBrowserUrl(url: string): string {
   } catch {
     return "(invalid url)";
   }
+}
+
+const HTTP_URL_PATTERN = /https?:\/\/[^\s"'<>)\]]*[^\s"'<>)\],.;:!?]/g;
+
+/** A message as it may be logged: every http(s) address in it loses its query and fragment. */
+export function sanitizeLogMessage(message: string): string {
+  return message.replace(HTTP_URL_PATTERN, (url) => loggableBrowserUrl(url));
+}
+
+export function sanitizedErrorMessage(error: unknown): string {
+  return sanitizeLogMessage(error instanceof Error ? error.message : String(error));
 }

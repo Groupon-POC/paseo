@@ -26,6 +26,7 @@ import type {
   DaemonBrowserScreencastHandle,
   DaemonBrowserScreencastRequest,
 } from "./daemon-browser-manager.js";
+import { sanitizedErrorMessage } from "./browser-url.js";
 
 const MAX_BROWSER_STREAM_SLOTS = 256;
 const MAX_SCREENCAST_WIDTH = 2560;
@@ -84,6 +85,8 @@ interface ActiveBrowserStream {
   pendingFrame: DaemonBrowserScreencastFrame | null;
   retryTimer: ReturnType<typeof setTimeout> | null;
   ended: boolean;
+  /** False until the subscribe response named the slot: a frame before it would be lost. */
+  attached: boolean;
 }
 
 export interface BrowserSessionControllerMetrics {
@@ -168,7 +171,10 @@ export class BrowserSessionController {
       void stream.owner
         .release()
         .catch((error) =>
-          this.sessionLogger.warn({ err: error }, "Failed to release browser stream"),
+          this.sessionLogger.warn(
+            { error: sanitizedErrorMessage(error) },
+            "Failed to release browser stream",
+          ),
         );
     }
   }
@@ -263,7 +269,7 @@ export class BrowserSessionController {
       respond(tab, null);
     } catch (error) {
       this.sessionLogger.warn(
-        { err: error, workspaceId: msg.workspaceId },
+        { error: sanitizedErrorMessage(error), workspaceId: msg.workspaceId },
         "Failed to create browser tab",
       );
       respond(null, errorMessage(error));
@@ -383,6 +389,7 @@ export class BrowserSessionController {
       pendingFrame: null,
       retryTimer: null,
       ended: false,
+      attached: false,
     };
     const activeStream = stream;
     this.activeStreams.set(slot, activeStream);
@@ -430,10 +437,18 @@ export class BrowserSessionController {
         requestId: msg.requestId,
       },
     });
+    activeStream.attached = true;
+    const firstFrame = activeStream.pendingFrame ?? manager.getLastScreencastFrame(msg.browserId);
+    activeStream.pendingFrame = null;
+    if (firstFrame) this.handleFrame(activeStream, firstFrame);
   }
 
   private handleFrame(stream: ActiveBrowserStream, frame: DaemonBrowserScreencastFrame): void {
     if (this.activeStreams.get(stream.slot) !== stream || stream.ended) return;
+    if (!stream.attached) {
+      stream.pendingFrame = frame;
+      return;
+    }
     const now = this.now();
     const inFlightStale =
       stream.inFlightSeq !== null && now - stream.inFlightAt >= BROWSER_FRAME_ACK_TIMEOUT_MS;
@@ -507,7 +522,11 @@ export class BrowserSessionController {
     if (!this.manager) return;
     void this.manager.dispatchInput(msg.browserId, msg.event).catch((error) => {
       this.sessionLogger.warn(
-        { err: error, browserId: msg.browserId, eventType: msg.event.type },
+        {
+          error: sanitizedErrorMessage(error),
+          browserId: msg.browserId,
+          eventType: msg.event.type,
+        },
         "daemon_browser_input_failed",
       );
     });
@@ -533,7 +552,7 @@ export class BrowserSessionController {
           .update({ ...request, quality: stream.viewer.quality ?? DEFAULT_JPEG_QUALITY })
           .catch((error) =>
             this.sessionLogger.warn(
-              { err: error, browserId: msg.browserId },
+              { error: sanitizedErrorMessage(error), browserId: msg.browserId },
               "daemon_browser_stream_resize_failed",
             ),
           );
@@ -552,7 +571,10 @@ export class BrowserSessionController {
     void stream.owner
       .release()
       .catch((error) =>
-        this.sessionLogger.warn({ err: error }, "Failed to release browser stream"),
+        this.sessionLogger.warn(
+          { error: sanitizedErrorMessage(error) },
+          "Failed to release browser stream",
+        ),
       );
   }
 

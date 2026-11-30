@@ -2,9 +2,12 @@
 import { describe, expect, test } from "vitest";
 import {
   BlockedBrowserUrlError,
+  isAllowedBrowserUrl,
   loggableBrowserUrl,
   normalizeBrowserUrl,
   resolveBrowserTabUrl,
+  sanitizeLogMessage,
+  sanitizedErrorMessage,
 } from "./browser-url.js";
 
 describe("normalizeBrowserUrl", () => {
@@ -52,5 +55,29 @@ describe("loggableBrowserUrl", () => {
 
   test("names an invalid address without echoing it", () => {
     expect(loggableBrowserUrl("not a url")).toBe("(invalid url)");
+  });
+});
+
+describe("isAllowedBrowserUrl", () => {
+  test("http(s) and about:blank pass, error pages and files do not", () => {
+    expect(isAllowedBrowserUrl("https://a.test/x?y=1")).toBe(true);
+    expect(isAllowedBrowserUrl("about:blank")).toBe(true);
+    expect(isAllowedBrowserUrl("chrome-error://chromewebdata/")).toBe(false);
+    expect(isAllowedBrowserUrl("file:///etc/hosts")).toBe(false);
+    expect(isAllowedBrowserUrl("not a url")).toBe(false);
+  });
+});
+
+describe("sanitizeLogMessage", () => {
+  test("strips the query and the fragment of every address in a message", () => {
+    expect(
+      sanitizeLogMessage(
+        'net::ERR_FAILED at https://a.test/login?token=secret#x, then "http://b.test/p?k=v"',
+      ),
+    ).toBe('net::ERR_FAILED at https://a.test/login, then "http://b.test/p"');
+    expect(sanitizedErrorMessage(new Error("Timeout at https://a.test/?s=1"))).toBe(
+      "Timeout at https://a.test/",
+    );
+    expect(sanitizedErrorMessage("plain")).toBe("plain");
   });
 });

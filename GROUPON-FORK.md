@@ -1361,7 +1361,7 @@ the browser is the daemon's, like a terminal:
   trusted input (`input-mapping.ts`). The agent's seventeen browser commands run in-process: the
   Electron engine copied to `automation/` (its origin commit in each file's first line) over a
   Playwright page (`playwright-tab-contents.ts`), registered in `BrowserToolsBroker` as a resident
-  host (`daemon-browser-host.ts`) that is chosen over any window. `browser-session-controller.ts`
+  host (`daemon-browser-host.ts`). `browser-session-controller.ts`
   answers a connection's `browser.*` requests, keeps its stream slots and paces frames by the
   viewer's acknowledgements (one frame in flight per viewer, the newest kept, 1 s timeout, a socket
   over 4 MiB unsent waits). Owner only: a session without `daemon.manage` gets "Browser tabs are
@@ -1386,3 +1386,17 @@ the browser is the daemon's, like a terminal:
   to the page's CSS pixels, each frame acknowledged after it is drawn. A daemon without the feature
   keeps today's Electron webview path, tagged `COMPAT(daemonBrowser)`, planned out on 2027-06-01;
   a window on such a daemon still registers as its browser automation host.
+- **Where an agent's tab opens** (`browser-tools/broker.ts`, `selectHostForNewTab`): a window
+  registered as a host keeps its tabs in its own webview pane with its own sign-ins, and the
+  daemon's tabs are invisible to it. So `browser_new_tab` opens in the window that shows the agent's
+  workspace, or showed it last (`session.ts` keeps the workspace of the agent its heartbeats last
+  focused, so a person on the workspace's browser tab still counts); among several, the installed
+  app's window comes before a development one (`hostKind` "desktop app (development)",
+  `groupon/browser-host-kind.ts`), then the visible one, then the one used last. With no window
+  showing it, the daemon's own browser takes the tab, else the window used last.
+  `browser_list_tabs` asks every host, the daemon and each window, so the tabs the person opened in
+  a window's pane are the agent's too; a host that does not answer hides none of the others' tabs.
+  Measured on 2026-11-30: the hand ran the daemon's browser (a local bundle of this branch) under a
+  work window pinned before it (`a3cffc63`), and the agent's tabs went to the headless browser,
+  signed out and seen by nobody, while the person's own tabs in the window's pane were never
+  listed.

@@ -1,4 +1,5 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a new tab may take 20 s to register its webview, not 5.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a new tab may take 20 s to register its webview, not 5.; a development window names itself as a browser host (`groupon/browser-host-kind.ts`).
+import { browserHostKind } from "@/groupon/browser-host-kind";
 import { BROWSER_AUTOMATION_COMMAND_NAMES } from "@getpaseo/protocol/browser-automation/rpc-schemas";
 import type { SessionInboundMessage, SessionOutboundMessage } from "@getpaseo/protocol/messages";
 import { getDesktopHost, type DesktopHostBridge } from "@/desktop/host";
@@ -82,7 +83,7 @@ export function mountBrowserAutomationDaemonClientHandler(
   options?: { serverId?: string },
 ): () => void {
   const observation = client.registerBrowserHost({
-    hostKind: "desktop app",
+    hostKind: browserHostKind(),
     supportedCommands: [...BROWSER_AUTOMATION_COMMAND_NAMES],
   });
   const unmount = mountBrowserAutomationHandler({

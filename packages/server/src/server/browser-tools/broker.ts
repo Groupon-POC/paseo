@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a host is keyed by its app's client id, so a window that reconnects takes its tabs back; every host registration and loss is logged with its tabs and the requests it ended; a resident host (the daemon's own browser) is chosen over every window host, and no window may register under its id.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a host is keyed by its app's client id, so a window that reconnects takes its tabs back; every host registration and loss is logged with its tabs and the requests it ended; no window may register under the resident host's id (the daemon's own browser). A new tab opens in the window that shows (or last showed) the agent's workspace, a development window only when no other window shows it, else on the resident host; a listing reads every host, so the tabs a person opened in a window's pane are the agent's too.
 import { randomUUID } from "node:crypto";
 import {
   BrowserAutomationExecuteRequestSchema,
@@ -15,11 +15,22 @@ export interface BrowserHostClient {
   hostKind: string;
   supportedCommands: readonly BrowserAutomationCommandName[];
   /**
-   * Groupon Desk: a host that lives in the daemon itself. New tabs open there and a listing reads
-   * it alone, whatever windows are connected; a window's own tabs stay reachable by their id.
+   * Groupon Desk: a host that lives in the daemon itself. New tabs open there unless a window that
+   * hosts its own tabs shows the agent's workspace; a listing reads it beside every window.
    */
   resident?: boolean;
+  /** Groupon Desk: a window of a development build; it never takes a new tab from another window. */
+  development?: boolean;
+  /** Groupon Desk: what the window shows, from its heartbeats; absent for the resident host. */
+  presence?: () => BrowserHostPresence | null;
   sendBrowserAutomationRequest(request: BrowserAutomationExecuteRequest): void | Promise<void>;
+}
+
+/** Groupon Desk: the workspace a window shows (or last showed) and how recently the person used it. */
+export interface BrowserHostPresence {
+  workspaceId: string | null;
+  appVisible: boolean;
+  lastActivityAt: number;
 }
 
 export interface BrowserToolsExecuteInput {
@@ -56,6 +67,11 @@ export interface BrowserToolsBrokerOptions {
 }
 
 const DEFAULT_BROWSER_TOOLS_TIMEOUT_MS = 15_000;
+
+/** Groupon Desk: a development window names itself "desktop app (development)" when it registers. */
+export function isDevelopmentBrowserHostKind(hostKind: string): boolean {
+  return /\(development\)\s*$/.test(hostKind);
+}
 
 export class BrowserToolsBroker {
   private readonly defaultTimeoutMs: number;
@@ -193,7 +209,11 @@ export class BrowserToolsBroker {
       });
     }
 
-    const host = this.selectHostForCommand(request.data.command, requestId);
+    const host = this.selectHostForCommand(
+      request.data.command,
+      requestId,
+      request.data.workspaceId,
+    );
     if (!host.ok) {
       return host.payload;
     }
@@ -260,8 +280,7 @@ export class BrowserToolsBroker {
     request: BrowserAutomationExecuteRequest;
     timeoutMs: number;
   }): Promise<BrowserToolsResponsePayload> {
-    const resident = this.selectResidentHost();
-    const hosts = resident ? [resident] : Array.from(this.clients.values());
+    const hosts = Array.from(this.clients.values());
     if (hosts.length === 0) {
       return this.noBrowserHostFailure(params.request.requestId);
     }
@@ -277,7 +296,7 @@ export class BrowserToolsBroker {
       }
     }
 
-    if (hosts.length === 1) {
+    if (hosts.length === 1 && hosts[0]) {
       return this.sendRequest({
         host: hosts[0],
         request: params.request,
@@ -300,12 +319,15 @@ export class BrowserToolsBroker {
       })),
     );
 
+    // Groupon Desk: one host that does not answer (a window asleep, a window closing) does not
+    // hide the tabs the others answered with.
+    const answered = hostResponses.filter(({ payload }) => payload.ok);
     const failed = hostResponses.find(({ payload }) => !payload.ok);
-    if (failed) {
+    if (answered.length === 0 && failed) {
       return withBrowserToolsRequestId(failed.payload, params.request.requestId);
     }
 
-    for (const { host, payload } of hostResponses) {
+    for (const { host, payload } of answered) {
       this.rememberBrowserHostForPayload(host.client.id, payload);
     }
 
@@ -314,7 +336,7 @@ export class BrowserToolsBroker {
       ok: true,
       result: {
         command: "list_tabs",
-        tabs: hostResponses.flatMap(({ payload }) =>
+        tabs: answered.flatMap(({ payload }) =>
           payload.ok && payload.result.command === "list_tabs" ? payload.result.tabs : [],
         ),
       },
@@ -324,11 +346,12 @@ export class BrowserToolsBroker {
   private selectHostForCommand(
     command: BrowserAutomationCommand,
     requestId: string,
+    workspaceId: string | undefined,
   ):
     | { ok: true; value: RegisteredBrowserHost }
     | { ok: false; payload: BrowserToolsResponsePayload } {
     if (command.command === "new_tab") {
-      const host = this.selectMostRecentlyRegisteredHost();
+      const host = this.selectHostForNewTab(workspaceId);
       return host
         ? { ok: true, value: host }
         : { ok: false, payload: this.noBrowserHostFailure(requestId) };
@@ -336,7 +359,7 @@ export class BrowserToolsBroker {
 
     const browserId = getBrowserIdForCommand(command);
     if (!browserId) {
-      const host = this.selectMostRecentlyRegisteredHost();
+      const host = this.selectHostForNewTab(workspaceId);
       return host
         ? { ok: true, value: host }
         : { ok: false, payload: this.noBrowserHostFailure(requestId) };
@@ -369,7 +392,7 @@ export class BrowserToolsBroker {
     }
 
     if (this.clients.size === 1) {
-      const host = this.selectMostRecentlyRegisteredHost();
+      const [host] = this.clients.values();
       if (host) {
         return { ok: true, value: host };
       }
@@ -389,25 +412,33 @@ export class BrowserToolsBroker {
     };
   }
 
-  private selectMostRecentlyRegisteredHost(): RegisteredBrowserHost | null {
-    const resident = this.selectResidentHost();
+  /**
+   * Groupon Desk: a new tab opens where the person sees the agent's workspace. A window registered
+   * as a host keeps its tabs in its own pane (and its own sign-ins), so the windows showing the
+   * workspace come first: an installed window before a development one, then the visible one, then
+   * the one used last. With no window showing it, the daemon's own browser takes the tab (every
+   * window that renders the daemon's tabs shows it), else the window the person used last.
+   */
+  private selectHostForNewTab(workspaceId: string | undefined): RegisteredBrowserHost | null {
+    const windows: RankedBrowserHost[] = [];
+    let resident: RegisteredBrowserHost | null = null;
+    for (const host of this.clients.values()) {
+      if (host.client.resident === true) {
+        resident ??= host;
+        continue;
+      }
+      windows.push({ host, presence: readPresence(host) });
+    }
+    const showing = workspaceId
+      ? windows.filter(({ presence }) => presence?.workspaceId === workspaceId)
+      : [];
+    if (showing.length > 0) {
+      return pickBrowserHost(showing);
+    }
     if (resident) {
       return resident;
     }
-    let selected: RegisteredBrowserHost | null = null;
-    for (const host of this.clients.values()) {
-      selected = host;
-    }
-    return selected;
-  }
-
-  private selectResidentHost(): RegisteredBrowserHost | null {
-    for (const host of this.clients.values()) {
-      if (host.client.resident === true) {
-        return host;
-      }
-    }
-    return null;
+    return windows.length > 0 ? pickBrowserHost(windows) : null;
   }
 
   private unsupportedCommandFailure(params: {
@@ -526,6 +557,35 @@ export class BrowserToolsBroker {
       }
     });
   }
+}
+
+interface RankedBrowserHost {
+  host: RegisteredBrowserHost;
+  presence: BrowserHostPresence | null;
+}
+
+function readPresence(host: RegisteredBrowserHost): BrowserHostPresence | null {
+  try {
+    return host.client.presence?.() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Installed before development, visible before hidden, used last before used earlier, registered last. */
+function compareBrowserHosts(a: RankedBrowserHost, b: RankedBrowserHost): number {
+  const development =
+    Number(a.host.client.development === true) - Number(b.host.client.development === true);
+  if (development !== 0) return development;
+  const visible = Number(b.presence?.appVisible === true) - Number(a.presence?.appVisible === true);
+  if (visible !== 0) return visible;
+  const activity = (b.presence?.lastActivityAt ?? -1) - (a.presence?.lastActivityAt ?? -1);
+  if (activity !== 0) return activity;
+  return b.host.registeredAt - a.host.registeredAt;
+}
+
+function pickBrowserHost(hosts: RankedBrowserHost[]): RegisteredBrowserHost | null {
+  return [...hosts].sort(compareBrowserHosts)[0]?.host ?? null;
 }
 
 function getBrowserIdForCommand(command: BrowserAutomationCommand): string | null {

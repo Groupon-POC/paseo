@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a person-facing text names Groupon Desk, not Paseo; the groupon-desk list-directory RPC, with the repository a checkout names. Browser host registration while the daemon hosts the browser.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a person-facing text names Groupon Desk, not Paseo; the groupon-desk list-directory RPC, with the repository a checkout names. Browser host registration while the daemon hosts the browser. A window's heartbeat tells the browser broker which workspace it shows.
 import {
   createWorkspaceRuntimeStore,
   type WorkspaceRuntimeStore,
@@ -6052,5 +6052,54 @@ describe("browser host registration while the daemon hosts the browser", () => {
     expect(messages).toContainEqual(
       expect.objectContaining({ type: "browser.host.register.response" }),
     );
+  });
+
+  test("a new tab opens in the owner's window once its heartbeat shows the agent's workspace", async () => {
+    const broker = new BrowserToolsBroker({ defaultTimeoutMs: 50 });
+    const residentRequests: string[] = [];
+    broker.registerClient({
+      id: "daemon-browser",
+      hostKind: "daemon browser",
+      resident: true,
+      supportedCommands: ["new_tab"],
+      sendBrowserAutomationRequest: (request) => {
+        residentRequests.push(request.workspaceId ?? "");
+      },
+    });
+    const messages: SessionOutboundMessage[] = [];
+    const session = createSessionForTest({
+      browserToolsBroker: broker,
+      daemonBrowserManager: await createBrowserManager(),
+      messages,
+      agentManager: {
+        getAgent: vi.fn((id: string) =>
+          id === "agent-in-a" ? ({ id, workspaceId: "workspace-a" } as never) : null,
+        ),
+      },
+    });
+    await session.handleMessage({ ...registration, supportedCommands: ["new_tab"] });
+    await session.handleMessage({
+      type: "client_heartbeat",
+      deviceType: "web",
+      focusedAgentId: "agent-in-a",
+      lastActivityAt: "2026-11-30T17:57:00.000Z",
+      appVisible: true,
+    });
+    // The person switches to the workspace's browser tab: no agent is focused, the workspace stays.
+    await session.handleMessage({
+      type: "client_heartbeat",
+      deviceType: "web",
+      focusedAgentId: null,
+      lastActivityAt: "2026-11-30T17:57:05.000Z",
+      appVisible: true,
+    });
+
+    void broker.execute({ workspaceId: "workspace-a", command: { command: "new_tab", args: {} } });
+    void broker.execute({ workspaceId: "workspace-b", command: { command: "new_tab", args: {} } });
+
+    expect(
+      messages.filter((message) => message.type === "browser.automation.execute.request"),
+    ).toEqual([expect.objectContaining({ workspaceId: "workspace-a" })]);
+    expect(residentRequests).toEqual(["workspace-b"]);
   });
 });

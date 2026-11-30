@@ -802,3 +802,44 @@ describe("removeWorkspace", () => {
     expect(after.workspaces).toBe(before.workspaces);
   });
 });
+
+describe("updateSessionServerInfo (Groupon Desk)", () => {
+  afterEach(() => {
+    useSessionStore.setState({ sessions: {} });
+  });
+
+  it("keeps the session's permissions, which the daemon's browser tabs are gated on", () => {
+    const serverId = "srv_permissions";
+    useSessionStore.getState().initializeSession(serverId, {} as unknown as DaemonClient, 1);
+    useSessionStore.getState().updateSessionServerInfo(serverId, {
+      serverId,
+      hostname: "Tomas - Mac Studio",
+      version: "0.13.1",
+      features: { daemonBrowser: true },
+      permissions: ["workspace.read", "daemon.manage"],
+    });
+    const first = useSessionStore.getState().sessions[serverId]?.serverInfo;
+    expect(first?.permissions).toEqual(["workspace.read", "daemon.manage"]);
+    expect(first?.features?.daemonBrowser).toBe(true);
+
+    useSessionStore.getState().updateSessionServerInfo(serverId, {
+      serverId,
+      hostname: "Tomas - Mac Studio",
+      version: "0.13.1",
+      features: { daemonBrowser: true },
+      permissions: ["daemon.manage", "workspace.read"],
+    });
+    expect(useSessionStore.getState().sessions[serverId]?.serverInfo).toBe(first);
+
+    useSessionStore.getState().updateSessionServerInfo(serverId, {
+      serverId,
+      hostname: "Tomas - Mac Studio",
+      version: "0.13.1",
+      features: { daemonBrowser: true },
+      permissions: ["workspace.read"],
+    });
+    expect(useSessionStore.getState().sessions[serverId]?.serverInfo?.permissions).toEqual([
+      "workspace.read",
+    ]);
+  });
+});

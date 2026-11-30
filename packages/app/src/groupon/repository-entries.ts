@@ -29,8 +29,9 @@ export function useHubCheckouts(options: { enabled?: boolean } = {}): {
     },
     enabled: ready && options.enabled !== false,
     dataShape: "value",
-    // Fresh until the hub pushes a change: no timer, no read on a remount.
-    staleTimeMs: Number.POSITIVE_INFINITY,
+    // Fresh until the hub pushes a change (hub-push.ts invalidates this key). A day, never Infinity:
+    // useFetchQuery refuses a non-finite stale time and took the whole window down (2026-11-30).
+    staleTimeMs: 24 * 60 * 60 * 1000,
     retry: coreQueryRetry,
     retryDelay: coreQueryRetryDelay,
   });

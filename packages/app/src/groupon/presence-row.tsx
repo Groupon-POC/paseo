@@ -88,8 +88,9 @@ export function useHubWorkspaceForDaemon(serverId: string, workspaceId: string):
     dataShape: "value",
     retry: coreQueryRetry,
     retryDelay: coreQueryRetryDelay,
-    // Fresh until the hub pushes a change: no timer, no read on a remount.
-    staleTimeMs: Number.POSITIVE_INFINITY,
+    // Fresh until the hub pushes a change (hub-push.ts invalidates this key). A day, never Infinity:
+    // useFetchQuery refuses a non-finite stale time and took the whole window down (2026-11-30).
+    staleTimeMs: 24 * 60 * 60 * 1000,
   });
   return overview.data ? (find(overview.data)?.id ?? null) : null;
 }

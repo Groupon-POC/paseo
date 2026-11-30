@@ -33,6 +33,8 @@ const MAX_SCREENCAST_WIDTH = 2560;
 const MAX_SCREENCAST_HEIGHT = 1600;
 const DEFAULT_JPEG_QUALITY = 60;
 export const BROWSER_FRAME_ACK_TIMEOUT_MS = 1_000;
+/** Frames a viewer may hold unacknowledged: two keep the pipe full while one is decoding. */
+export const MAX_BROWSER_FRAMES_IN_FLIGHT = 2;
 export const MAX_BROWSER_CLIENT_BUFFERED_BYTES = 4 * 1024 * 1024;
 const BACKPRESSURE_RETRY_MS = 100;
 export const BROWSER_OWNER_ONLY_MESSAGE = "Browser tabs are only available to this Mac's owner";
@@ -79,8 +81,8 @@ interface ActiveBrowserStream {
   viewer: BrowserStreamViewer;
   handle: DaemonBrowserScreencastHandle | null;
   nextSeq: number;
-  inFlightSeq: number | null;
-  inFlightAt: number;
+  /** Sent and not yet acknowledged, oldest first, at most MAX_BROWSER_FRAMES_IN_FLIGHT. */
+  inFlight: Array<{ seq: number; sentAt: number }>;
   lastAckedSeq: number;
   pendingFrame: DaemonBrowserScreencastFrame | null;
   retryTimer: ReturnType<typeof setTimeout> | null;
@@ -383,8 +385,7 @@ export class BrowserSessionController {
       viewer: msg.viewer,
       handle: null,
       nextSeq: 0,
-      inFlightSeq: null,
-      inFlightAt: 0,
+      inFlight: [],
       lastAckedSeq: -1,
       pendingFrame: null,
       retryTimer: null,
@@ -449,15 +450,23 @@ export class BrowserSessionController {
       stream.pendingFrame = frame;
       return;
     }
-    const now = this.now();
-    const inFlightStale =
-      stream.inFlightSeq !== null && now - stream.inFlightAt >= BROWSER_FRAME_ACK_TIMEOUT_MS;
-    const waitingForAck = stream.inFlightSeq !== null && !inFlightStale;
-    if (waitingForAck || this.clientBackedUp(stream)) {
+    if (!this.hasFlightCapacity(stream) || this.clientBackedUp(stream)) {
       stream.pendingFrame = frame;
       return;
     }
     this.sendFrame(stream, frame);
+  }
+
+  /** Room for another frame; an oldest frame unacknowledged past the timeout counts as lost. */
+  private hasFlightCapacity(stream: ActiveBrowserStream): boolean {
+    const now = this.now();
+    while (
+      stream.inFlight.length > 0 &&
+      now - stream.inFlight[0]!.sentAt >= BROWSER_FRAME_ACK_TIMEOUT_MS
+    ) {
+      stream.inFlight.shift();
+    }
+    return stream.inFlight.length < MAX_BROWSER_FRAMES_IN_FLIGHT;
   }
 
   private clientBackedUp(stream: ActiveBrowserStream): boolean {
@@ -467,8 +476,7 @@ export class BrowserSessionController {
 
   private sendFrame(stream: ActiveBrowserStream, frame: DaemonBrowserScreencastFrame): void {
     const seq = stream.nextSeq++;
-    stream.inFlightSeq = seq;
-    stream.inFlightAt = this.now();
+    stream.inFlight.push({ seq, sentAt: this.now() });
     stream.pendingFrame = null;
     stream.owner.emitBinary(
       encodeBrowserFrame({
@@ -497,7 +505,7 @@ export class BrowserSessionController {
     for (const stream of this.activeStreams.values()) {
       if (stream.browserId !== msg.browserId || stream.owner.source !== source) continue;
       if (msg.seq > stream.lastAckedSeq) stream.lastAckedSeq = msg.seq;
-      if (stream.inFlightSeq !== null && msg.seq >= stream.inFlightSeq) stream.inFlightSeq = null;
+      stream.inFlight = stream.inFlight.filter((entry) => entry.seq > msg.seq);
       this.flushPending(stream);
     }
   }
@@ -507,7 +515,7 @@ export class BrowserSessionController {
       clearTimeout(stream.retryTimer);
       stream.retryTimer = null;
     }
-    if (!stream.pendingFrame || stream.inFlightSeq !== null) return;
+    if (!stream.pendingFrame || !this.hasFlightCapacity(stream)) return;
     if (this.clientBackedUp(stream)) {
       stream.retryTimer = setTimeout(() => {
         stream.retryTimer = null;

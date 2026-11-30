@@ -24,12 +24,15 @@ export class FakeCdpSession implements DaemonCdpSession {
   public historyIndex = 0;
   public historyLength = 1;
   public failing = new Map<string, Error>();
+  /** Every command takes this long to answer, like a round trip to a busy Chromium. */
+  public delayMs = 0;
   private readonly listeners = new Map<string, Set<CdpListener>>();
 
   public async send(method: string, params?: Record<string, unknown>): Promise<unknown> {
     this.commands.push({ method, ...(params ? { params } : {}) });
     const failure = this.failing.get(method);
     if (failure) throw failure;
+    if (this.delayMs > 0) await new Promise((resolve) => setTimeout(resolve, this.delayMs));
     if (method === "Page.getNavigationHistory") {
       return {
         currentIndex: this.historyIndex,

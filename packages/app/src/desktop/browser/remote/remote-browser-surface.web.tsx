@@ -69,6 +69,7 @@ export function RemoteBrowserSurface({
     }),
   );
   const pendingMoveRef = useRef<MouseEvent | null>(null);
+  const pendingWheelRef = useRef<Parameters<typeof wheelInputEvent>[0] | null>(null);
   const [hasViewer, setHasViewer] = useState(false);
   const [focused, setFocused] = useState(false);
   const reportStatus = useStableEvent(onStatus);
@@ -211,23 +212,32 @@ export function RemoteBrowserSurface({
       flushMove();
       sendMouse(event, "up");
     };
-    const onWheel = (event: WheelEvent) => {
+    // The wheel scrolls the page the moment the pointer is over it, focused or not, as a
+    // webview would; a trackpad fires many events per second, so they merge into one input
+    // per animation frame with the deltas summed and the newest point and modifiers.
+    const flushWheel = () => {
+      const pending = pendingWheelRef.current;
+      pendingWheelRef.current = null;
       const rect = rectRef.current;
-      if (!rect || document.activeElement !== host) return;
-      event.preventDefault();
-      const input = wheelInputEvent(
-        {
-          ...viewerPoint(event),
-          deltaX: event.deltaX,
-          deltaY: event.deltaY,
-          altKey: event.altKey,
-          ctrlKey: event.ctrlKey,
-          metaKey: event.metaKey,
-          shiftKey: event.shiftKey,
-        },
-        rect,
-      );
+      if (!pending || !rect) return;
+      const input = wheelInputEvent(pending, rect);
       if (input) send(input);
+    };
+    const onWheel = (event: WheelEvent) => {
+      if (!rectRef.current) return;
+      event.preventDefault();
+      const point = viewerPoint(event);
+      const pending = pendingWheelRef.current;
+      pendingWheelRef.current = {
+        ...point,
+        deltaX: (pending?.deltaX ?? 0) + event.deltaX,
+        deltaY: (pending?.deltaY ?? 0) + event.deltaY,
+        altKey: event.altKey,
+        ctrlKey: event.ctrlKey,
+        metaKey: event.metaKey,
+        shiftKey: event.shiftKey,
+      };
+      if (!pending) requestAnimationFrame(flushWheel);
     };
     const onKey = (event: KeyboardEvent, action: "down" | "up") => {
       const key = {

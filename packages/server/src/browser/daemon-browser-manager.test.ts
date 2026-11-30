@@ -535,6 +535,55 @@ describe("the engine's view of a tab", () => {
   });
 });
 
+describe("pointer move coalescing", () => {
+  test("a burst of moves costs a couple of round trips and ends on the last position", async () => {
+    const { manager, runtime } = createManager({ paseoHome: await createHome() });
+    const tab = await manager.createTab({ workspaceId: WORKSPACE_A });
+    const cdp = runtime.currentPages[0]!.cdp;
+    cdp.delayMs = 20;
+
+    const moves: Promise<void>[] = [];
+    for (let index = 0; index < 50; index += 1) {
+      moves.push(
+        manager.dispatchInput(tab.id, { type: "mouse", action: "move", x: index, y: index * 2 }),
+      );
+    }
+    await Promise.all(moves);
+
+    const sent = cdp.commandsNamed("Input.dispatchMouseEvent");
+    expect(sent.length).toBeLessThanOrEqual(3);
+    expect(sent.at(-1)?.params).toMatchObject({ type: "mouseMoved", x: 49, y: 98 });
+    await manager.close();
+  });
+
+  test("a button press waits for the moves before it and goes to their last position", async () => {
+    const { manager, runtime } = createManager({ paseoHome: await createHome() });
+    const tab = await manager.createTab({ workspaceId: WORKSPACE_A });
+    const cdp = runtime.currentPages[0]!.cdp;
+    cdp.delayMs = 10;
+
+    void manager.dispatchInput(tab.id, { type: "mouse", action: "move", x: 1, y: 1 });
+    void manager.dispatchInput(tab.id, { type: "mouse", action: "move", x: 2, y: 2 });
+    void manager.dispatchInput(tab.id, { type: "mouse", action: "move", x: 3, y: 3 });
+    await manager.dispatchInput(tab.id, {
+      type: "mouse",
+      action: "down",
+      x: 3,
+      y: 3,
+      button: "left",
+    });
+
+    expect(
+      cdp.commandsNamed("Input.dispatchMouseEvent").map((c) => [c.params?.type, c.params?.x]),
+    ).toEqual([
+      ["mouseMoved", 1],
+      ["mouseMoved", 3],
+      ["mousePressed", 3],
+    ]);
+    await manager.close();
+  });
+});
+
 describe("review fixes", () => {
   test("M1: frames reach a viewer once after several start and stop cycles", async () => {
     const { manager, runtime } = createManager({ paseoHome: await createHome() });

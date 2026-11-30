@@ -123,6 +123,13 @@ interface LiveTab {
   page: DaemonBrowserPage;
   cdp: DaemonCdpSession;
   cdpQueue: CdpSessionQueue;
+  /**
+   * Pointer moves are coalesced: one in flight, the newest waiting; a button or wheel event
+   * waits for the moves before it. The chain settles when no move is left.
+   */
+  moveChain: Promise<void>;
+  moveInFlight: boolean;
+  pendingMove: Record<string, unknown> | null;
 }
 
 interface ScreencastState {
@@ -345,7 +352,38 @@ export class DaemonBrowserManager {
     const tab = this.requireTab(browserId);
     tab.lastUsedAt = this.now();
     const live = await this.ensureLive(tab);
+    if (event.type === "mouse" && event.action === "move") {
+      live.pendingMove = command.params;
+      await this.pumpMoves(tab, live);
+      return;
+    }
+    if (event.type === "mouse" || event.type === "wheel") await live.moveChain;
     await live.cdpQueue.run(() => live.cdp.send(command.method, command.params));
+  }
+
+  /** Sends the pending move, and whatever replaces it meanwhile, one at a time. */
+  private pumpMoves(tab: TabState, live: LiveTab): Promise<void> {
+    if (live.moveInFlight) return live.moveChain;
+    live.moveInFlight = true;
+    live.moveChain = (async () => {
+      try {
+        while (live.pendingMove && tab.live === live) {
+          const params = live.pendingMove;
+          live.pendingMove = null;
+          try {
+            await live.cdp.send("Input.dispatchMouseEvent", params);
+          } catch (error) {
+            this.logger.warn(
+              { error: sanitizedErrorMessage(error), browserId: tab.record.browserId },
+              "daemon_browser_input_failed",
+            );
+          }
+        }
+      } finally {
+        live.moveInFlight = false;
+      }
+    })();
+    return live.moveChain;
   }
 
   public async addScreencastViewer(
@@ -632,7 +670,14 @@ export class DaemonBrowserManager {
     try {
       const cdp = await page.createCdpSession();
       if (tab.closing) throw new BrowserTabNotFoundError(tab.record.browserId);
-      const live: LiveTab = { page, cdp, cdpQueue: new CdpSessionQueue() };
+      const live: LiveTab = {
+        page,
+        cdp,
+        cdpQueue: new CdpSessionQueue(),
+        moveChain: Promise.resolve(),
+        moveInFlight: false,
+        pendingMove: null,
+      };
       tab.live = live;
       tab.lastError = null;
       this.attachPageListeners(tab, live);

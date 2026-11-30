@@ -356,14 +356,15 @@ describe("streams", () => {
     await manager.close();
   });
 
-  test("a frame goes out at once, the next waits for the ack and only the newest is kept", async () => {
+  test("two frames go out at once, a third waits for an ack and only the newest is kept", async () => {
     const { manager, runtime } = await createManager();
     const harness = createHarness({ manager });
     const { tab } = await openStream(harness, manager);
     const page = runtime.currentPages[0]!;
 
     page.emitScreencastFrame({ width: 800, height: 600 });
-    expect(harness.frames).toHaveLength(1);
+    page.emitScreencastFrame({ width: 801, height: 600 });
+    expect(harness.frames).toHaveLength(2);
     expect(harness.frames[0]).toMatchObject({
       slot: 0,
       header: {
@@ -377,19 +378,43 @@ describe("streams", () => {
       },
     });
     expect(harness.frames[0]!.image.subarray(0, 3)).toEqual(new Uint8Array([0xff, 0xd8, 0xff]));
+    expect(harness.frames[1]!.header).toMatchObject({ seq: 1, width: 801 });
 
-    page.emitScreencastFrame({ width: 801, height: 600 });
     page.emitScreencastFrame({ width: 802, height: 600 });
-    expect(harness.frames).toHaveLength(1);
+    page.emitScreencastFrame({ width: 803, height: 600 });
+    expect(harness.frames).toHaveLength(2);
 
     await harness.dispatch({ type: "browser.stream.ack", browserId: tab.id, seq: 0 });
+    expect(harness.frames).toHaveLength(3);
+    expect(harness.frames[2]!.header).toMatchObject({ seq: 2, width: 803 });
+
+    page.emitScreencastFrame({ width: 804, height: 600 });
+    expect(harness.frames).toHaveLength(3);
+    await harness.dispatch({ type: "browser.stream.ack", browserId: tab.id, seq: 2 });
+    expect(harness.frames).toHaveLength(4);
+    expect(harness.frames[3]!.header).toMatchObject({ seq: 3, width: 804 });
+    page.emitScreencastFrame({ width: 805, height: 600 });
+    expect(harness.frames[4]!.header).toMatchObject({ seq: 4, width: 805 });
+    await manager.close();
+  });
+
+  test("an ack of the second in-flight frame clears both", async () => {
+    const { manager, runtime } = await createManager();
+    const harness = createHarness({ manager });
+    const { tab } = await openStream(harness, manager);
+    const page = runtime.currentPages[0]!;
+    page.emitScreencastFrame({ width: 800, height: 600 });
+    page.emitScreencastFrame({ width: 801, height: 600 });
+    page.emitScreencastFrame({ width: 802, height: 600 });
     expect(harness.frames).toHaveLength(2);
-    expect(harness.frames[1]!.header).toMatchObject({ seq: 1, width: 802 });
 
     await harness.dispatch({ type: "browser.stream.ack", browserId: tab.id, seq: 1 });
-    expect(harness.frames).toHaveLength(2);
+    expect(harness.frames).toHaveLength(3);
+    expect(harness.frames[2]!.header).toMatchObject({ seq: 2, width: 802 });
     page.emitScreencastFrame({ width: 803, height: 600 });
-    expect(harness.frames[2]!.header).toMatchObject({ seq: 2, width: 803 });
+    expect(harness.frames).toHaveLength(4);
+    page.emitScreencastFrame({ width: 804, height: 600 });
+    expect(harness.frames).toHaveLength(4);
     await manager.close();
   });
 
@@ -411,7 +436,7 @@ describe("streams", () => {
 
     expect(late.order).toEqual(["message:browser.stream.subscribe.response", "frame:0"]);
     expect(late.frames[0]!.header).toMatchObject({ seq: 0, width: 801 });
-    expect(first.frames).toHaveLength(1);
+    expect(first.frames).toHaveLength(2);
     await manager.close();
   });
 
@@ -436,11 +461,14 @@ describe("streams", () => {
     page.emitScreencastFrame({ width: 800, height: 600 });
     harness.clock.now += 999;
     page.emitScreencastFrame({ width: 801, height: 600 });
-    expect(harness.frames).toHaveLength(1);
-    harness.clock.now += 1;
     page.emitScreencastFrame({ width: 802, height: 600 });
     expect(harness.frames).toHaveLength(2);
-    expect(harness.frames[1]!.header).toMatchObject({ seq: 1, width: 802 });
+    harness.clock.now += 1;
+    page.emitScreencastFrame({ width: 803, height: 600 });
+    expect(harness.frames).toHaveLength(3);
+    expect(harness.frames[2]!.header).toMatchObject({ seq: 2, width: 803 });
+    page.emitScreencastFrame({ width: 804, height: 600 });
+    expect(harness.frames).toHaveLength(3);
     await manager.close();
   });
 

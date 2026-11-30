@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): browser_wait takes up to BROWSER_WAIT_MAX_TIMEOUT_MS (five minutes).
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): browser_wait takes up to BROWSER_WAIT_MAX_TIMEOUT_MS (five minutes).; browser_new_tab opens the tab in the window that shows the agent's workspace, and browser_list_tabs lists the tabs the person opened there too.
 import { z } from "zod";
 import {
   BROWSER_WAIT_MAX_TIMEOUT_MS,
@@ -73,7 +73,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     {
       title: "List browser tabs",
       description:
-        "List open Paseo browser tabs for this agent's workspace across connected browser automation hosts. Use returned browserId values with tab-scoped tools.",
+        "List the open browser tabs of this agent's workspace on every connected browser host, the tabs the user opened in the workspace's browser pane included. Use returned browserId values with tab-scoped tools.",
       inputSchema: {},
     },
     async () => {
@@ -100,7 +100,7 @@ export function registerBrowserTools(options: RegisterBrowserToolsOptions): void
     {
       title: "Create browser tab",
       description:
-        "Create a new Paseo browser tab in this agent's workspace on the most recently connected browser automation host, opened in the background without switching the user's view. Pass an http(s) URL or a scheme-less host URL, which is treated as http; the returned browserId is used by tab-scoped tools.",
+        "Create a new browser tab in this agent's workspace, in the window where the user sees (or last saw) this workspace, so it shares that window's sign-ins; with no window showing the workspace it opens in the daemon's own browser, which every up-to-date window shows. A development window never takes the tab from the installed app's window. The tab opens in the background without switching the user's view. Pass an http(s) URL or a scheme-less host URL, which is treated as http; the returned browserId is used by tab-scoped tools.",
       inputSchema: {
         url: BrowserHttpUrlInputSchema.optional(),
       },

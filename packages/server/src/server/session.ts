@@ -1,11 +1,15 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a person-facing text names Groupon Desk, not Paseo; a ticketless workspace from the work window gets its own branch, never the trunk; the groupon-desk built-in RPCs; a sent prompt's author rides to its user_message; a workspace being created reports its branch-naming step; a new agent learns that the worktree's setup still runs beside it, with its initial prompt or with the first prompt a hub or door sends later, and when it ends (`groupon/worktree-setup-state.ts`, `groupon/first-prompt-notice.ts`, `groupon/setup-notice-courier.ts`). Chats without a project: placed by their first message, kept under "No project", movable into a project with their conversation. A chat moves into another worktree of its own repository once its turn ends (`groupon/chat-relocation.ts`), on the agent's word or when its turn's edits all lie there (`groupon/worktree-follow.ts`) What a workspace's sessions changed, per repository (`groupon/session-changes.ts`) The window may read a file a session of the workspace edited in another repository. A title a hook or /rename gives a Claude session becomes its chat's at the end of a turn (`groupon/hook-title.ts`); a moved chat carries the Changes comparison its agent asked for, and a message that starts its next turn; an agent moves its own chat into another project, or out of every project (`desk_project`); the window learns which workspaces worked on their checkout's branch; a moved chat's workspace takes the chat's title; the git timeline reads a commit's or a push's details; the window reads the titles MCP servers give their tools (`groupon/mcp-tool-titles.ts`); the archive warning reads what a worktree has not committed yet (`groupon/uncommitted-stat.ts`). A browser host registers under the app's client id, so a reconnecting window keeps its tabs. The daemon's browser tabs (`browser.*`) go to the BrowserSessionController.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a person-facing text names Groupon Desk, not Paseo; a ticketless workspace from the work window gets its own branch, never the trunk; the groupon-desk built-in RPCs; a sent prompt's author rides to its user_message; a workspace being created reports its branch-naming step; a new agent learns that the worktree's setup still runs beside it, with its initial prompt or with the first prompt a hub or door sends later, and when it ends (`groupon/worktree-setup-state.ts`, `groupon/first-prompt-notice.ts`, `groupon/setup-notice-courier.ts`). Chats without a project: placed by their first message, kept under "No project", movable into a project with their conversation. A chat moves into another worktree of its own repository once its turn ends (`groupon/chat-relocation.ts`), on the agent's word or when its turn's edits all lie there (`groupon/worktree-follow.ts`) What a workspace's sessions changed, per repository (`groupon/session-changes.ts`) The window may read a file a session of the workspace edited in another repository. A title a hook or /rename gives a Claude session becomes its chat's at the end of a turn (`groupon/hook-title.ts`); a moved chat carries the Changes comparison its agent asked for, and a message that starts its next turn; an agent moves its own chat into another project, or out of every project (`desk_project`); the window learns which workspaces worked on their checkout's branch; a moved chat's workspace takes the chat's title; the git timeline reads a commit's or a push's details; the window reads the titles MCP servers give their tools (`groupon/mcp-tool-titles.ts`); the archive warning reads what a worktree has not committed yet (`groupon/uncommitted-stat.ts`). A browser host registers under the app's client id, so a reconnecting window keeps its tabs. The daemon's browser tabs (`browser.*`) go to the BrowserSessionController. A window that hosts browser tabs tells the broker which workspace it shows (or last showed), from its heartbeats, and whether it is a development build.
 import { type WorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
 import type { AgentMessageDelivery } from "./agent/agent-messages/index.js";
 import { AgentDirectory } from "./agent/directory.js";
 import { ConnectedHostSession } from "./connected-hosts/index.js";
 import type { ConnectedHosts } from "./connected-hosts/index.js";
 import { searchTimeline } from "./agent/chat-search/index.js";
-import type { BrowserToolsBroker } from "./browser-tools/broker.js";
+import {
+  isDevelopmentBrowserHostKind,
+  type BrowserHostPresence,
+  type BrowserToolsBroker,
+} from "./browser-tools/broker.js";
 import { BrowserAutomationHostCapabilitySchema } from "@getpaseo/protocol/browser-automation/capabilities";
 import type {
   SessionEventSubscription,
@@ -927,6 +931,8 @@ export class Session {
   private readonly terminalManager: TerminalManager | null;
   private readonly browserController: BrowserSessionController;
   private readonly daemonBrowserHosted: boolean;
+  /** Groupon Desk: the workspace this window last showed an agent of, for the browser broker. */
+  private lastShownWorkspaceId: string | null = null;
   private readonly providerSnapshotManager: ProviderSnapshotManager;
   private readonly serviceProxy: ServiceProxySubsystem | null;
   private readonly scriptRuntimeStore: WorkspaceScriptRuntimeStore | null;
@@ -2589,6 +2595,8 @@ export class Session {
       unregister = this.browserToolsBroker.registerClient({
         id: this.clientId,
         hostKind: request.hostKind,
+        development: isDevelopmentBrowserHostKind(request.hostKind),
+        presence: () => this.browserHostPresence(),
         supportedCommands: request.supportedCommands,
         sendBrowserAutomationRequest: (message) => owner.emit(message),
       });
@@ -2601,6 +2609,23 @@ export class Session {
       await owner.release();
       throw error;
     }
+  }
+
+  /** Groupon Desk: what the broker reads to open a new tab where the person sees the workspace. */
+  private browserHostPresence(): BrowserHostPresence | null {
+    let latest: ClientActivity | null = null;
+    for (const metadata of this.clientSources.values()) {
+      const activity = metadata.activity;
+      if (activity && (!latest || activity.lastActivityAt > latest.lastActivityAt)) {
+        latest = activity;
+      }
+    }
+    if (!latest && !this.lastShownWorkspaceId) return null;
+    return {
+      workspaceId: this.lastShownWorkspaceId,
+      appVisible: latest?.appVisible ?? false,
+      lastActivityAt: latest?.lastActivityAt.getTime() ?? 0,
+    };
   }
 
   private async subscribeWorkspaceSetup(
@@ -5982,6 +6007,12 @@ export class Session {
       appVisible: msg.appVisible,
       appVisibilityChangedAt,
     };
+    const shownWorkspaceId = msg.focusedAgentId
+      ? this.agentManager.getAgent(msg.focusedAgentId)?.workspaceId
+      : undefined;
+    if (shownWorkspaceId) {
+      this.lastShownWorkspaceId = shownWorkspaceId;
+    }
     if (msg.appVisible && focusedTerminalId) {
       void this.clearFocusedTerminalAttention(focusedTerminalId);
     }

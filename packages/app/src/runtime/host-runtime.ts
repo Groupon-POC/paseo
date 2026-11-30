@@ -1,4 +1,5 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): upsertTrustedOffer, a host from the hub's sealed pairing offer, over the hand's door or over Groupon's Core, with the daemon's password the hand sealed beside it; the window asks for Groupon's workspace placement (a ticketless workspace gets its own branch); no default localhost probe while manual hosts are off (it is a connection the policy does not allow, and no host is added by address). A window hosts browser tabs only for its own Mac's daemon (`groupon/browser-host-placement.ts`). A daemon that hosts browser tabs (`features.daemonBrowser`) gets no browser automation host from the window.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): upsertTrustedOffer, a host from the hub's sealed pairing offer, over the hand's door or over Groupon's Core, with the daemon's password the hand sealed beside it; the window asks for Groupon's workspace placement (a ticketless workspace gets its own branch); no default localhost probe while manual hosts are off (it is a connection the policy does not allow, and no host is added by address). A window hosts browser tabs only for its own Mac's daemon (`groupon/browser-host-placement.ts`). A daemon that hosts browser tabs (`features.daemonBrowser`) gets no browser automation host from the window. A development window names itself as a browser host (`groupon/browser-host-kind.ts`).
+import { browserHostKind } from "@/groupon/browser-host-kind";
 import { watchdog } from "@/watchdog";
 import { createHostChannelTransport } from "@getpaseo/client/internal/hosts";
 import type { OwnedSubscription } from "@getpaseo/client";
@@ -573,7 +574,7 @@ function createDefaultDeps(
     ? {
         [CLIENT_CAPS.browserHost]: {
           supportedCommands: [...BROWSER_AUTOMATION_COMMAND_NAMES],
-          hostKind: "desktop app",
+          hostKind: browserHostKind(),
         },
       }
     : undefined;

@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the broker's host log; a resident host is chosen over window hosts.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the broker's host log; a new tab opens in the window that shows the agent's workspace (an installed window before a development one), else on the resident host; a listing reads every host, a window's pane tabs included.
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type {
   BrowserAutomationCommand,
@@ -7,7 +7,7 @@ import type {
   BrowserAutomationExecuteResponse,
 } from "@getpaseo/protocol/browser-automation/rpc-schemas";
 import { BROWSER_AUTOMATION_COMMAND_NAMES } from "@getpaseo/protocol/browser-automation/rpc-schemas";
-import { BrowserToolsBroker, type BrowserHostClient } from "./broker.js";
+import { BrowserToolsBroker, type BrowserHostClient, type BrowserHostPresence } from "./broker.js";
 
 const BROWSER_ID = "11111111-1111-4111-8111-111111111111";
 const SECOND_BROWSER_ID = "22222222-2222-4222-8222-222222222222";
@@ -17,6 +17,8 @@ class FakeBrowserHostClient implements BrowserHostClient {
   public readonly hostKind: string;
   public readonly supportedCommands: readonly BrowserAutomationCommandName[];
   public readonly resident: boolean;
+  public readonly development: boolean;
+  public shown: BrowserHostPresence | null;
 
   public constructor(
     public readonly id: string,
@@ -24,11 +26,19 @@ class FakeBrowserHostClient implements BrowserHostClient {
       hostKind?: string;
       supportedCommands?: readonly BrowserAutomationCommandName[];
       resident?: boolean;
+      development?: boolean;
+      shown?: BrowserHostPresence | null;
     } = {},
   ) {
     this.hostKind = options.hostKind ?? "desktop app";
     this.supportedCommands = options.supportedCommands ?? [...BROWSER_AUTOMATION_COMMAND_NAMES];
     this.resident = options.resident ?? false;
+    this.development = options.development ?? false;
+    this.shown = options.shown ?? null;
+  }
+
+  public presence(): BrowserHostPresence | null {
+    return this.shown;
   }
 
   public sendBrowserAutomationRequest(request: BrowserAutomationExecuteRequest): void {
@@ -233,20 +243,24 @@ describe("BrowserToolsBroker", () => {
     });
   });
 
-  test("new tabs target the most recently registered host and tab commands stay with that host", async () => {
+  test("new tabs open in the window that shows the agent's workspace and tab commands stay there", async () => {
     const broker = createBroker();
-    const firstHost = new FakeBrowserHostClient("host-1");
-    const recentHost = new FakeBrowserHostClient("host-2");
-    broker.registerClient(firstHost);
-    broker.registerClient(recentHost);
+    const showingHost = new FakeBrowserHostClient("host-1", {
+      shown: { workspaceId: "workspace-1", appVisible: true, lastActivityAt: 1_000 },
+    });
+    const otherHost = new FakeBrowserHostClient("host-2", {
+      shown: { workspaceId: "workspace-2", appVisible: true, lastActivityAt: 2_000 },
+    });
+    broker.registerClient(showingHost);
+    broker.registerClient(otherHost);
 
     const newTabPromise = broker.execute({
       command: { command: "new_tab", args: { url: "https://example.com" } },
       workspaceId: "workspace-1",
     });
 
-    expect(firstHost.receivedRequests).toEqual([]);
-    expect(recentHost.receivedRequests).toEqual([
+    expect(otherHost.receivedRequests).toEqual([]);
+    expect(showingHost.receivedRequests).toEqual([
       {
         type: "browser.automation.execute.request",
         requestId: "req-1",
@@ -255,7 +269,7 @@ describe("BrowserToolsBroker", () => {
       },
     ]);
 
-    recentHost.resolveLatestWith(broker, {
+    showingHost.resolveLatestWith(broker, {
       requestId: "req-1",
       ok: true,
       result: {
@@ -276,15 +290,15 @@ describe("BrowserToolsBroker", () => {
       workspaceId: "workspace-1",
     });
 
-    expect(firstHost.receivedRequests).toEqual([]);
-    expect(recentHost.receivedRequests.at(-1)).toEqual({
+    expect(otherHost.receivedRequests).toEqual([]);
+    expect(showingHost.receivedRequests.at(-1)).toEqual({
       type: "browser.automation.execute.request",
       requestId: "req-1",
       workspaceId: "workspace-1",
       command: { command: "snapshot", args: { browserId: BROWSER_ID } },
     });
 
-    recentHost.resolveLatestWith(broker, {
+    showingHost.resolveLatestWith(broker, {
       requestId: "req-1",
       ok: true,
       result: {
@@ -304,6 +318,39 @@ describe("BrowserToolsBroker", () => {
       ok: true,
       result: { command: "snapshot", browserId: BROWSER_ID },
     });
+  });
+
+  test("a development window registering later does not take new tabs from the installed window", () => {
+    const broker = createBroker();
+    const installed = new FakeBrowserHostClient("installed", {
+      shown: { workspaceId: "workspace-1", appVisible: false, lastActivityAt: 1_000 },
+    });
+    const development = new FakeBrowserHostClient("development", {
+      hostKind: "desktop app (development)",
+      development: true,
+      shown: { workspaceId: "workspace-1", appVisible: true, lastActivityAt: 9_000 },
+    });
+    broker.registerClient(installed);
+    broker.registerClient(development);
+
+    void broker.execute({ command: { command: "new_tab", args: {} }, workspaceId: "workspace-1" });
+    expect(installed.receivedRequests.map((request) => request.command.command)).toEqual([
+      "new_tab",
+    ]);
+    expect(development.receivedRequests).toEqual([]);
+
+    // The development window takes the tab only when it alone shows the workspace.
+    installed.shown = { workspaceId: "workspace-2", appVisible: true, lastActivityAt: 10_000 };
+    void broker.execute({ command: { command: "new_tab", args: {} }, workspaceId: "workspace-1" });
+    expect(development.receivedRequests.map((request) => request.command.command)).toEqual([
+      "new_tab",
+    ]);
+
+    // With no window showing the workspace, the installed window comes first.
+    development.shown = { workspaceId: "workspace-3", appVisible: true, lastActivityAt: 11_000 };
+    void broker.execute({ command: { command: "new_tab", args: {} }, workspaceId: "workspace-1" });
+    expect(installed.receivedRequests).toHaveLength(2);
+    expect(development.receivedRequests).toHaveLength(1);
   });
 
   test("list tabs aggregates all hosts and seeds browser id affinity", async () => {
@@ -573,7 +620,7 @@ describe("BrowserToolsBroker", () => {
     expect(other.receivedRequests).toEqual([]);
   });
 
-  test("failed list tabs aggregation does not seed browser id affinity", async () => {
+  test("a host that fails a listing does not hide the tabs the other hosts answered", async () => {
     const broker = createBroker();
     const firstHost = new FakeBrowserHostClient("host-1");
     const secondHost = new FakeBrowserHostClient("host-2");
@@ -610,31 +657,20 @@ describe("BrowserToolsBroker", () => {
       },
     });
 
-    await expect(listPromise).resolves.toEqual({
+    await expect(listPromise).resolves.toMatchObject({
       requestId: "req-1",
-      ok: false,
-      error: {
-        code: "browser_timeout",
-        message: "Host did not answer list_tabs.",
-        retryable: true,
+      ok: true,
+      result: {
+        command: "list_tabs",
+        tabs: [{ browserId: BROWSER_ID, url: "https://one.example" }],
       },
     });
 
-    await expect(
-      broker.execute({
-        command: { command: "snapshot", args: { browserId: BROWSER_ID } },
-        workspaceId: "workspace-1",
-      }),
-    ).resolves.toEqual({
-      requestId: "req-1",
-      ok: false,
-      error: {
-        code: "browser_tab_not_found",
-        message: `Browser tab ${BROWSER_ID} is not associated with a connected browser automation host. Call browser_list_tabs and use one of the returned browserId values.`,
-        retryable: false,
-      },
+    void broker.execute({
+      command: { command: "snapshot", args: { browserId: BROWSER_ID } },
+      workspaceId: "workspace-1",
     });
-    expect(firstHost.receivedRequests).toHaveLength(1);
+    expect(firstHost.receivedRequests).toHaveLength(2);
     expect(secondHost.receivedRequests).toHaveLength(1);
   });
 
@@ -999,24 +1035,26 @@ describe("BrowserToolsBroker", () => {
 
 // Groupon Desk: the daemon's own browser registers as a resident host.
 describe("BrowserToolsBroker resident host", () => {
-  test("new tabs and listings go to the resident host whatever windows registered after it", async () => {
+  test("a new tab opens in the window showing the workspace, else on the resident host", async () => {
     const broker = createBroker();
     const daemon = new FakeBrowserHostClient("daemon-browser", {
       hostKind: "daemon browser",
       resident: true,
     });
-    const window = new FakeBrowserHostClient("window-1");
+    const window = new FakeBrowserHostClient("window-1", {
+      shown: { workspaceId: "workspace-a", appVisible: true, lastActivityAt: 1_000 },
+    });
     broker.registerClient(daemon);
     broker.registerClient(window);
 
-    const newTab = broker.execute({
+    const inWindow = broker.execute({
       workspaceId: "workspace-a",
       command: { command: "new_tab", args: { url: "https://a.test/" } },
     });
     await Promise.resolve();
-    expect(daemon.receivedRequests.map((request) => request.command.command)).toEqual(["new_tab"]);
-    expect(window.receivedRequests).toEqual([]);
-    daemon.resolveLatestWith(broker, {
+    expect(window.receivedRequests.map((request) => request.command.command)).toEqual(["new_tab"]);
+    expect(daemon.receivedRequests).toEqual([]);
+    window.resolveLatestWith(broker, {
       requestId: "ignored",
       ok: true,
       result: {
@@ -1026,40 +1064,87 @@ describe("BrowserToolsBroker resident host", () => {
         url: "https://a.test/",
       },
     });
-    expect(await newTab).toMatchObject({
-      ok: true,
-      result: { command: "new_tab", browserId: BROWSER_ID },
+    expect(await inWindow).toMatchObject({ ok: true, result: { browserId: BROWSER_ID } });
+
+    const elsewhere = broker.execute({
+      workspaceId: "workspace-b",
+      command: { command: "new_tab", args: { url: "https://b.test/" } },
     });
+    await Promise.resolve();
+    expect(daemon.receivedRequests.map((request) => request.command.command)).toEqual(["new_tab"]);
+    expect(window.receivedRequests).toHaveLength(1);
+    daemon.resolveLatestWith(broker, {
+      requestId: "ignored",
+      ok: true,
+      result: {
+        command: "new_tab",
+        browserId: SECOND_BROWSER_ID,
+        workspaceId: "workspace-b",
+        url: "https://b.test/",
+      },
+    });
+    expect(await elsewhere).toMatchObject({ ok: true, result: { browserId: SECOND_BROWSER_ID } });
+  });
+
+  test("a tab the person opened in a window's pane is listed beside the resident host's and drivable", async () => {
+    const broker = createBroker();
+    const daemon = new FakeBrowserHostClient("daemon-browser", {
+      hostKind: "daemon browser",
+      resident: true,
+    });
+    const window = new FakeBrowserHostClient("window-1");
+    broker.registerClient(daemon);
+    broker.registerClient(window);
 
     const listing = broker.execute({
       workspaceId: "workspace-a",
       command: { command: "list_tabs", args: {} },
     });
     await Promise.resolve();
-    expect(daemon.receivedRequests.map((request) => request.command.command)).toEqual([
-      "new_tab",
-      "list_tabs",
-    ]);
-    expect(window.receivedRequests).toEqual([]);
+    expect(daemon.receivedRequests.map((request) => request.workspaceId)).toEqual(["workspace-a"]);
+    expect(window.receivedRequests.map((request) => request.workspaceId)).toEqual(["workspace-a"]);
     daemon.resolveLatestWith(broker, {
       requestId: "ignored",
       ok: true,
-      result: { command: "list_tabs", tabs: [] },
+      result: {
+        command: "list_tabs",
+        tabs: [
+          { browserId: BROWSER_ID, workspaceId: "workspace-a", url: "https://a.test/", title: "A" },
+        ],
+      },
     });
-    expect(await listing).toMatchObject({ ok: true, result: { command: "list_tabs", tabs: [] } });
-
-    const snapshot = broker.execute({
-      workspaceId: "workspace-a",
-      command: { command: "snapshot", args: { browserId: BROWSER_ID } },
-    });
-    await Promise.resolve();
-    expect(daemon.receivedRequests.at(-1)?.command.command).toBe("snapshot");
-    daemon.resolveLatestWith(broker, {
+    window.resolveLatestWith(broker, {
       requestId: "ignored",
-      ok: false,
-      error: { code: "browser_tab_closed", message: "closed", retryable: true },
+      ok: true,
+      result: {
+        command: "list_tabs",
+        tabs: [
+          {
+            browserId: SECOND_BROWSER_ID,
+            workspaceId: "workspace-a",
+            url: "https://www.groupon.com/",
+            title: "Groupon",
+          },
+        ],
+      },
     });
-    await snapshot;
+    expect(await listing).toMatchObject({
+      ok: true,
+      result: {
+        command: "list_tabs",
+        tabs: [{ browserId: BROWSER_ID }, { browserId: SECOND_BROWSER_ID }],
+      },
+    });
+
+    void broker.execute({
+      workspaceId: "workspace-a",
+      command: { command: "snapshot", args: { browserId: SECOND_BROWSER_ID } },
+    });
+    expect(window.receivedRequests.at(-1)?.command).toEqual({
+      command: "snapshot",
+      args: { browserId: SECOND_BROWSER_ID },
+    });
+    expect(daemon.receivedRequests).toHaveLength(1);
   });
 
   test("a window's own tab stays with the window once the window answered for it", async () => {

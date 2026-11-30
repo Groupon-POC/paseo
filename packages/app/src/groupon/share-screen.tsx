@@ -1,5 +1,5 @@
 // Added for Groupon Desk (fork of Paseo, Apache-2.0): Share, who may read or write one of your workspaces; the legend of the chat's three looks.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { ActivityIndicator, ScrollView, Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { BackHeader } from "@/components/headers/back-header";
@@ -13,7 +13,7 @@ import {
   type HubShareRole,
 } from "./hub";
 import { confirmDialog } from "@/utils/confirm-dialog";
-import { startCorePoll } from "./core-backoff";
+import { useHubPushRead } from "./hub-push-sync";
 import { AuthorLegend } from "./message-author";
 import { presenceLines } from "./presence-model";
 import { useHubMachinesOfServer, useHubPresence } from "./presence-row";
@@ -29,9 +29,6 @@ import { GROUPON_PRESENCE, GROUPON_SHARE } from "./strings";
 function errorText(caught: unknown): string {
   return caught instanceof Error ? caught.message : String(caught);
 }
-
-/** How often the open sheet re-reads the overview, so a workspace the Mac mirrors meanwhile appears. */
-const OVERVIEW_POLL_MS = 15_000;
 
 /**
  * The workspace by its hub id; else by the daemon ids of the Paseo workspace it was opened from
@@ -63,15 +60,14 @@ export function HubShareScreen({ workspaceId, serverId, daemonWorkspaceId, path 
     () => read().catch((caught: unknown) => setError(errorText(caught))),
     [read],
   );
-  useEffect(
-    () =>
-      startCorePoll({
-        run: read,
-        intervalMs: OVERVIEW_POLL_MS,
-        onError: (caught) => setError(errorText(caught)),
-      }),
-    [read],
-  );
+  // Read once, then on the hub's push of a share or a workspace (one the Mac mirrors meanwhile appears).
+  useHubPushRead({
+    enabled: true,
+    read,
+    wants: (change) =>
+      change.type === "DESK_WORK" && (change.change === "shares" || change.change === "workspace"),
+    onError: (caught) => setError(errorText(caught)),
+  });
 
   const knownMachines = useHubMachinesOfServer(serverId);
   const workspace = overview

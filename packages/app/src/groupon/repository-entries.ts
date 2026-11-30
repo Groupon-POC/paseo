@@ -3,17 +3,19 @@
 import { useMemo } from "react";
 import { useFetchQuery } from "@/data/query";
 import type { HostProjectListItem } from "@/projects/host-project-model";
-import { coreQueryRetry, coreQueryRetryDelay, coreRefetchInterval } from "./core-backoff";
+import { coreQueryRetry, coreQueryRetryDelay } from "./core-backoff";
 import { fetchOverview, type HubCheckout, type HubRepository } from "./hub";
 import type { MacPickerOption } from "./mac-picker-model";
 import { repositoryEntries, type RepositoryEntry } from "./repository-picker-model";
 import { useGrouponStore } from "./session";
 
-const HUB_CHECKOUTS_REFRESH_MS = 60_000;
 const NO_REPOSITORIES: HubRepository[] = [];
 const NO_CHECKOUTS: HubCheckout[] = [];
 
-/** The hub's repositories and checkouts; empty until the hub answers (or from an older hub). */
+/**
+ * The hub's repositories and checkouts; empty until the hub answers (or from an older hub). Read
+ * once and again on the hub's push of a `repositories` or `checkouts` change (`hub-push-sync.tsx`).
+ */
 export function useHubCheckouts(options: { enabled?: boolean } = {}): {
   repositories: HubRepository[];
   checkouts: HubCheckout[];
@@ -27,8 +29,8 @@ export function useHubCheckouts(options: { enabled?: boolean } = {}): {
     },
     enabled: ready && options.enabled !== false,
     dataShape: "value",
-    staleTimeMs: HUB_CHECKOUTS_REFRESH_MS,
-    refetchInterval: coreRefetchInterval(HUB_CHECKOUTS_REFRESH_MS),
+    // Fresh until the hub pushes a change: no timer, no read on a remount.
+    staleTimeMs: Number.POSITIVE_INFINITY,
     retry: coreQueryRetry,
     retryDelay: coreQueryRetryDelay,
   });

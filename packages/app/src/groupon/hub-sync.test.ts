@@ -50,7 +50,6 @@ const {
   addMachine,
   createHubResync,
   HUB_EVENT_RESYNC_GAP_MS,
-  HUB_RESYNC_MS,
   relayForDevice,
   useHubMachinesStore,
 } = await import("./hub-sync");
@@ -250,39 +249,22 @@ describe("createHubResync", () => {
     vi.useRealTimers();
   });
 
-  it("reads the hub every 30 s while the window is in the foreground", async () => {
+  it("reads the hub when asked and never on a timer of its own", async () => {
     const sync = vi.fn(async () => undefined);
     const resync = createHubResync({ sync });
 
-    resync.setForeground(true);
-    expect(sync).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(HUB_RESYNC_MS);
-    expect(sync).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(HUB_RESYNC_MS);
-    expect(sync).toHaveBeenCalledTimes(3);
-    resync.stop();
-  });
+    resync.syncNow();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
 
-  it("does not read while the window is hidden, and reads at once when it is back", async () => {
-    const sync = vi.fn(async () => undefined);
-    const resync = createHubResync({ sync });
-    resync.setForeground(true);
-    resync.setForeground(false);
-    sync.mockClear();
-
-    await vi.advanceTimersByTimeAsync(HUB_RESYNC_MS * 4);
-    resync.nudge();
-    expect(sync).not.toHaveBeenCalled();
-
-    resync.setForeground(true);
     expect(sync).toHaveBeenCalledTimes(1);
     resync.stop();
   });
 
-  it("reads again when the window regains focus, but not twice within the gap", async () => {
+  it("reads on a nudge (a hub Mac's connection), but not twice within the gap", async () => {
     const sync = vi.fn(async () => undefined);
     const resync = createHubResync({ sync });
-    resync.setForeground(true);
+    resync.syncNow();
+    await vi.advanceTimersByTimeAsync(0);
     sync.mockClear();
 
     resync.nudge();
@@ -295,31 +277,31 @@ describe("createHubResync", () => {
     resync.stop();
   });
 
-  it("never starts a read while one is in flight", async () => {
+  it("never starts a read while one is in flight, and reads once more after it for a push meanwhile", async () => {
     const { sync, settle } = pendingSync();
     const resync = createHubResync({ sync });
 
     resync.syncNow();
-    resync.setForeground(true);
-    await vi.advanceTimersByTimeAsync(HUB_RESYNC_MS * 3);
+    resync.syncNow();
     resync.nudge();
     resync.syncNow();
     expect(sync).toHaveBeenCalledTimes(1);
 
     await settle();
-    await vi.advanceTimersByTimeAsync(HUB_RESYNC_MS);
     expect(sync).toHaveBeenCalledTimes(2);
     resync.stop();
   });
 
-  it("keeps the schedule going after a read fails", async () => {
+  it("waits for the next push after a read that failed with an answer", async () => {
     const sync = vi.fn(async () => {
       throw new Error("hub down");
     });
     const resync = createHubResync({ sync });
-    resync.setForeground(true);
-    await vi.advanceTimersByTimeAsync(HUB_RESYNC_MS);
-    expect(sync).toHaveBeenCalledTimes(2);
+
+    resync.syncNow();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+
+    expect(sync).toHaveBeenCalledTimes(1);
     resync.stop();
   });
 });
@@ -328,31 +310,28 @@ describe("createHubResync under an overloaded Core", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it("waits the back-off, never less than 30 s, and holds nudges until it has passed", async () => {
+  it("asks again after the back-off, and holds every push and nudge until it has passed", async () => {
     const sync = vi.fn(async (): Promise<void> => {
       throw new CoreError("Rate exceeded", 429);
     });
     const resync = createHubResync({ sync, random: () => 0.999 });
-    resync.setForeground(true);
 
-    // 0, 30, 60, 90, 120, 150 s: the interval is longer than the back-off so far.
-    await vi.advanceTimersByTimeAsync(150_000);
-    expect(sync).toHaveBeenCalledTimes(6);
-    // The sixth failure waits about 32 s: a nudge at 180 s adds nothing, the timer reads at 182 s.
-    await vi.advanceTimersByTimeAsync(30_000);
+    resync.syncNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sync).toHaveBeenCalledTimes(1);
+    // The first failure waits about 1 s: a push meanwhile adds nothing.
+    resync.syncNow();
     resync.nudge();
-    expect(sync).toHaveBeenCalledTimes(6);
-    await vi.advanceTimersByTimeAsync(2_000);
-    expect(sync).toHaveBeenCalledTimes(7);
+    expect(sync).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(sync).toHaveBeenCalledTimes(2);
 
-    // The seventh waits about 60 s; once a read succeeds, 30 s again.
+    // Once a read succeeds, nothing more until the next push.
     sync.mockImplementation(async () => undefined);
-    await vi.advanceTimersByTimeAsync(58_000);
-    expect(sync).toHaveBeenCalledTimes(7);
     await vi.advanceTimersByTimeAsync(2_000);
-    expect(sync).toHaveBeenCalledTimes(8);
-    await vi.advanceTimersByTimeAsync(HUB_RESYNC_MS);
-    expect(sync).toHaveBeenCalledTimes(9);
+    expect(sync).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(sync).toHaveBeenCalledTimes(3);
     resync.stop();
   });
 
@@ -361,7 +340,7 @@ describe("createHubResync under an overloaded Core", () => {
       throw new CoreError("Busy", 503, { retryAfterMs: 120_000 });
     });
     const resync = createHubResync({ sync, random: () => 0.5 });
-    resync.setForeground(true);
+    resync.syncNow();
 
     await vi.advanceTimersByTimeAsync(119_000);
     resync.nudge();
@@ -369,6 +348,20 @@ describe("createHubResync under an overloaded Core", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(sync).toHaveBeenCalledTimes(2);
     resync.stop();
+  });
+
+  it("stops asking once stopped", async () => {
+    const sync = vi.fn(async () => {
+      throw new CoreError("Busy", 503);
+    });
+    const resync = createHubResync({ sync, random: () => 0.5 });
+    resync.syncNow();
+    await vi.advanceTimersByTimeAsync(0);
+
+    resync.stop();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+
+    expect(sync).toHaveBeenCalledTimes(1);
   });
 });
 

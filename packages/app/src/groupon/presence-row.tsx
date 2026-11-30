@@ -15,7 +15,7 @@ import { checkInPresence, fetchOverview, type HubOverview, type HubWorkspacePres
 import { useHubMachinesStore } from "./hub-sync";
 import {
   deviceName,
-  PRESENCE_POLL_MS,
+  PRESENCE_HEARTBEAT_MS,
   presenceView,
   type PresenceChip,
   type PresenceView,
@@ -25,19 +25,16 @@ import { hubWorkspaceForDaemon } from "./share-model";
 import { hubShareRoute } from "./share-route";
 import { GROUPON_PRESENCE } from "./strings";
 
-/** The overview only maps a Paseo workspace to its hub workspace here; a minute old is fresh enough. */
-const OVERVIEW_STALE_MS = 60_000;
-/** How often the overview is re-read while the open workspace is not on the hub yet. */
-const NOT_YET_MIRRORED_POLL_MS = 15_000;
-
 const ThemedLaptop = withUnistyles(Laptop);
 const ThemedShare = withUnistyles(Share2);
 const mutedColor = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 
 /**
- * Check in to a hub workspace every 15 s while it is on screen, and read who else is in it. One
- * query per workspace: the composer row and the Share screen share its answer. While Core cannot
- * serve it, the check-in is retried and repeated by the back-off of `core-backoff.ts`.
+ * Check in to a hub workspace while it is on screen and read who else is in it: once, again on the
+ * hub's push (`presence`, `shares`, a Mac's daemon coming or going; `hub-push-sync.tsx`), and every
+ * minute to renew the person's own mark (`PRESENCE_HEARTBEAT_MS`). One query per workspace: the
+ * composer row and the Share screen share its answer. While Core cannot serve it, the check-in is
+ * retried by the back-off of `core-backoff.ts`.
  */
 export function useHubPresence(hubWorkspaceId: string | null) {
   const ready = useGrouponStore((state) => state.status === "ready");
@@ -52,8 +49,8 @@ export function useHubPresence(hubWorkspaceId: string | null) {
     dataShape: "value",
     retry: coreQueryRetry,
     retryDelay: coreQueryRetryDelay,
-    staleTimeMs: PRESENCE_POLL_MS,
-    refetchInterval: coreRefetchInterval(PRESENCE_POLL_MS),
+    staleTimeMs: PRESENCE_HEARTBEAT_MS,
+    refetchInterval: coreRefetchInterval(PRESENCE_HEARTBEAT_MS),
   });
 }
 
@@ -71,8 +68,9 @@ export function useHubMachinesOfServer(serverId: string | null | undefined): rea
 
 /**
  * The hub workspace behind a Paseo workspace, by its daemon ids, else its folder on that Mac
- * (`hubWorkspaceForDaemon`). While the hub has not heard of it yet (a workspace made a moment ago,
- * which the Mac's hand mirrors within half a minute) the overview is re-read every 15 s.
+ * (`hubWorkspaceForDaemon`). The overview is read once and again on the hub's push of a
+ * `workspace` change (`hub-push-sync.tsx`): a workspace made a moment ago is found when the Mac's
+ * hand mirrors it, which Core announces.
  */
 export function useHubWorkspaceForDaemon(serverId: string, workspaceId: string): string | null {
   const ready = useGrouponStore((state) => state.status === "ready");
@@ -90,10 +88,8 @@ export function useHubWorkspaceForDaemon(serverId: string, workspaceId: string):
     dataShape: "value",
     retry: coreQueryRetry,
     retryDelay: coreQueryRetryDelay,
-    staleTimeMs: OVERVIEW_STALE_MS,
-    refetchInterval: coreRefetchInterval((query) =>
-      query.state.data && find(query.state.data) ? false : NOT_YET_MIRRORED_POLL_MS,
-    ),
+    // Fresh until the hub pushes a change: no timer, no read on a remount.
+    staleTimeMs: Number.POSITIVE_INFINITY,
   });
   return overview.data ? (find(overview.data)?.id ?? null) : null;
 }

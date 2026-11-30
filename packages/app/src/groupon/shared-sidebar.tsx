@@ -1,18 +1,18 @@
 // Added for Groupon Desk (fork of Paseo, Apache-2.0): "Shared with me" in the sidebar.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { StyleSheet } from "react-native-unistyles";
 import { PressHighlight } from "@/components/ui/press-highlight";
-import { startCorePoll } from "./core-backoff";
 import { fetchOverview } from "./hub";
+import { useHubPushRead } from "./hub-push-sync";
 import { sharedChatRoute } from "./history-screen";
 import { useGrouponStore } from "./session";
 import { sharedTree, type SharedWorkspaceEntry } from "./share-model";
 import { GROUPON_SHARE } from "./strings";
 
-/** How often the sidebar asks the hub again: a share lands without a frame on a device with no hand. */
-const REFRESH_MS = 60_000;
+/** What a colleague's shared workspace shows here: the grant, the workspace, its chats. */
+const SHARED_CHANGES = new Set(["shares", "workspace", "chat"]);
 
 /** The workspaces colleagues shared with the person; nothing at all while there are none. */
 export function SharedWithMeSidebarSection({
@@ -23,20 +23,12 @@ export function SharedWithMeSidebarSection({
   const ready = useGrouponStore((state) => state.status === "ready");
   const [entries, setEntries] = useState<SharedWorkspaceEntry[]>([]);
 
-  useEffect(() => {
-    if (!ready) return;
-    let cancelled = false;
-    // A failed read keeps the list as it was; the next one waits the poll's back-off.
-    const read = async () => {
-      const overview = await fetchOverview();
-      if (!cancelled) setEntries(sharedTree(overview));
-    };
-    const stop = startCorePoll({ run: read, intervalMs: REFRESH_MS });
-    return () => {
-      cancelled = true;
-      stop();
-    };
-  }, [ready]);
+  // Read once, then on the hub's push of a share, workspace or chat change; a failed read keeps the list.
+  useHubPushRead({
+    enabled: ready,
+    read: async () => setEntries(sharedTree(await fetchOverview())),
+    wants: (change) => change.type === "DESK_WORK" && SHARED_CHANGES.has(change.change),
+  });
 
   if (!ready || entries.length === 0) return null;
   return (

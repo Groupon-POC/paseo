@@ -22,7 +22,8 @@ import {
   type MessageBody,
   type OpenedMessage,
 } from "./history";
-import { Backoff, retryableFailure } from "./core-backoff";
+import { retryableFailure } from "./core-backoff";
+import { useHubPushRead } from "./hub-push-sync";
 import { AuthorChip, authorStyles, thisDevice } from "./message-author";
 import {
   authorOfHubMessage,
@@ -40,9 +41,6 @@ import {
   sharedWorkspaceOfChat,
 } from "./share-model";
 import { GROUPON_HISTORY, GROUPON_SHARE } from "./strings";
-
-/** How often a shared chat is read again while it is open: a colleague has no hand on this device to push it. */
-const SHARED_REFRESH_MS = 5_000;
 
 /** A chat a colleague shared: the grant, and the share key's seal key and version. */
 interface SharedAccess {
@@ -311,21 +309,20 @@ export function HubHistoryChatScreen({
   const isShared = shared !== null;
   // A colleague in a shared chat checks in, so the owner sees them, and sees who else is in it.
   const presence = useHubPresence(shared?.entry.workspace.id ?? null);
-  // Every 5 s while shared; a read Core could not serve holds the next ones for its back-off.
-  useEffect(() => {
-    if (!isShared) return;
-    const backoff = new Backoff();
-    const timer = setInterval(() => {
-      if (backoff.waitMs() > 0) return;
-      void (async () => {
-        const failure = await load();
-        const retryable = retryableFailure(failure);
-        if (retryable) backoff.fail(retryable.retryAfterMs);
-        else if (failure === null) backoff.succeed();
-      })();
-    }, SHARED_REFRESH_MS);
-    return () => clearInterval(timer);
-  }, [isShared, load]);
+  // While shared: read again when the hub pushes a change of this chat or its share, never on a timer.
+  useHubPushRead({
+    enabled: isShared,
+    // The chat was just read: becoming shared is what that read found.
+    readOnStart: false,
+    read: async () => {
+      const failure = await load();
+      if (retryableFailure(failure)) throw failure;
+    },
+    wants: (change) =>
+      change.type === "DESK_WORK" &&
+      (change.chatId === chatId ||
+        (change.change === "shares" && change.workspaceId === shared?.entry.workspace.id)),
+  });
 
   return (
     <View style={styles.root} testID="hub-history-chat">

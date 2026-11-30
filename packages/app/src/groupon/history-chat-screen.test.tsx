@@ -7,6 +7,7 @@ import { identityFromVaultKey } from "./crypto";
 import { CoreError } from "./core-client";
 import { HubHistoryChatScreen } from "./history-chat-screen";
 import { fetchAllMessages, fetchOverview, type HubSharedWorkspace } from "./hub";
+import { deliverHubPush } from "./hub-push-sync";
 
 type BoxProps = PropsWithChildren<{ testID?: string }>;
 vi.mock("react-native", () => {
@@ -106,6 +107,20 @@ async function mount() {
   });
   expect(screen.queryByTestId("hub-history-shared-writer")).not.toBeNull();
 }
+/** The hub pushes a change of the open chat (a colleague has no hand here; the socket is the path). */
+async function pushChatChange() {
+  await act(async () => {
+    deliverHubPush({
+      kind: "change",
+      type: "DESK_WORK",
+      change: "message",
+      workspaceId: "w-vector",
+      chatId: "chat",
+      machine: "mac-a",
+    });
+    await vi.advanceTimersByTimeAsync(0);
+  });
+}
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
@@ -113,14 +128,22 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 describe("shared chat access refresh", () => {
+  it("reads nothing on a timer while the chat is open", async () => {
+    await mount();
+    vi.mocked(fetchAllMessages).mockClear();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+    });
+
+    expect(fetchAllMessages).not.toHaveBeenCalled();
+  });
   it("removes the writer and transcript when the server rejects a revoked grant", async () => {
     await mount();
     vi.mocked(fetchAllMessages).mockRejectedValueOnce(
       new CoreError("Workspace is no longer shared with you", 404),
     );
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(5_000);
-    });
+    await pushChatChange();
     expect(screen.queryByTestId("hub-history-shared-writer")).toBeNull();
     expect(screen.getByText("Workspace is no longer shared with you")).not.toBeNull();
     expect(screen.queryByTestId("hub-history-shared-composer")).toBeNull();
@@ -134,15 +157,12 @@ describe("shared chat access refresh", () => {
           finish = resolve;
         }),
     );
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(5_000);
-    });
+    await pushChatChange();
     vi.mocked(fetchAllMessages).mockRejectedValueOnce(new CoreError("Access removed", 404));
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(5_000);
-    });
+    await pushChatChange();
     await act(async () => {
       finish?.([]);
+      await vi.advanceTimersByTimeAsync(0);
     });
     expect(screen.queryByTestId("hub-history-shared-writer")).toBeNull();
     expect(screen.getByText("Access removed")).not.toBeNull();

@@ -15,8 +15,12 @@
 import type { HubPresencePerson, HubWorkspacePresence } from "./hub";
 import { GROUPON_PRESENCE } from "./strings";
 
-/** The window checks in this often while a workspace is on screen; the hub forgets a mark after three missed. */
-export const PRESENCE_POLL_MS = 15_000;
+/**
+ * The window renews its own mark this often while a workspace is on screen (the hub forgets a mark
+ * after 150 s, `DESK_PRESENCE_FRESH_MS`). Who else is in it arrives by push: Core sends `presence`
+ * when somebody comes in (`hub-push-sync.tsx`), so this is the person's heartbeat, not a poll.
+ */
+export const PRESENCE_HEARTBEAT_MS = 60_000;
 
 export interface PresenceChip {
   key: string;

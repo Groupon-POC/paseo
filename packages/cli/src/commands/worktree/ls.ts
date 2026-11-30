@@ -1,8 +1,13 @@
 import type { Command } from "commander";
+import type { FetchAgentsEntry } from "@getpaseo/client/internal/daemon-client";
+import type { PaseoWorktreeListResponse } from "@getpaseo/protocol/messages";
 import { basename } from "node:path";
 import { connectToDaemon } from "../../utils/client.js";
 import { resolveRepositoryDirectory } from "./repository-directory.js";
 import type { CommandOptions, ListResult, OutputSchema, CommandError } from "../../output/index.js";
+
+/** One worktree as the daemon lists it. */
+type PaseoWorktree = PaseoWorktreeListResponse["payload"]["worktrees"][number];
 
 /** Worktree list item for display */
 export interface WorktreeListItem {
@@ -53,7 +58,7 @@ export async function runLsCommand(
 
   try {
     const agentsPayload = await client.fetchAgents({ filter: { includeArchived: true } });
-    const agents = agentsPayload.entries.map((entry) => entry.agent);
+    const agents = agentsPayload.entries.map((entry: FetchAgentsEntry) => entry.agent);
 
     // Get worktree list from daemon
     const response = await client.getPaseoWorktreeList({ cwd });
@@ -74,7 +79,7 @@ export async function runLsCommand(
       worktreeAgentMap.set(agent.cwd, agent.id.slice(0, 7));
     }
 
-    const items: WorktreeListItem[] = response.worktrees.map((wt) => ({
+    const items: WorktreeListItem[] = response.worktrees.map((wt: PaseoWorktree) => ({
       name: extractWorktreeName(wt.worktreePath),
       branch: wt.branchName ?? "-",
       cwd: shortenPath(wt.worktreePath),

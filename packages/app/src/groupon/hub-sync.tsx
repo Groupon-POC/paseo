@@ -19,22 +19,19 @@
  *
  * The list stays current while the window is open (`GrouponHubSync`, `createHubResync`): a Mac
  * that signs in, or whose hand starts or stops, after the window opened shows up without a
- * restart. The hub is read again
- * - every 30 s while the window is in the foreground (`HUB_RESYNC_MS`), paused while it is hidden:
- *   the hub has no push to the window, so this is what bounds how late a new Mac appears; one
- *   GET of `/user/groupon_desk/machines` per open window every 30 s is a small, flat load on Core,
- *   and half a minute is soon enough for a Mac somebody just signed in on
- * - at once when the window becomes visible again or regains focus
- * - when Paseo's runtime sees a hub Mac's connection go online or drop (Core's relay closes the
- *   socket when the daemon leaves, and the client reconnects when it is back): the cheap signal
- *   the app already has, for a Mac it already knows; a Mac it does not know yet waits for the
- *   interval
+ * restart, and no timer reads Core for it (Tomas Zaruba's decision of 2026-11-30: push on
+ * change). The hub is read again
+ * - when the hub pushes `DESK_RELAY` `machines` (`hub-push-sync.tsx`): a Mac registered, renamed,
+ *   removed, or its daemon came onto the realtime server's relay or left it
+ * - when the push socket comes back after a drop, or missed frames it cannot replay (`resync`)
+ * - when Paseo's runtime sees a hub Mac's connection go online or drop: the cheap signal the app
+ *   already has, for a Mac it already knows
  * - while a chooser of Macs shows this Mac greyed and this Mac's daemon has started meanwhile
  *   (`add-to-mac-model.ts`' `shouldResyncForThisMac`), so the row enables without waiting
- * An event-driven read follows the previous one by at least 5 s, and two reads never overlap. A
- * read that fails keeps the last list and its error line until a read succeeds. A read Core could
- * not serve (429, 5xx, unreachable) pushes the next one out by the back-off (`core-backoff.ts`):
- * never sooner than 30 s, and no event-driven read until it has passed.
+ * A nudge (the relay signal) follows the previous read by at least 5 s; a push reads at once.
+ * Two reads never overlap: a push during a read makes one more. A read that fails keeps the last
+ * list and its error line until a read succeeds. A read Core could not serve (429, 5xx,
+ * unreachable) is asked again after the back-off (`core-backoff.ts`), and nothing reads sooner.
  *
  * Every read also asks the desktop app which hub Mac it runs on (`readThisMachineId`), so this Mac
  * is named and listed first even while its hand, and so its daemon, is not running.
@@ -42,7 +39,6 @@
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { create } from "zustand";
-import { useAppActivelyVisible, useAppVisible } from "@/hooks/use-app-visible";
 import {
   getHostRuntimeStore,
   isHostRuntimeConnected,
@@ -58,6 +54,7 @@ import {
   saveMachineAlias,
   type HubMachine,
 } from "./hub";
+import { subscribeHubPush } from "./hub-push-sync";
 import { readSealedPairing } from "./sealed-pairing";
 import {
   localListenFor,
@@ -235,98 +232,80 @@ export async function nameHubMac(serverId: string, alias: string): Promise<void>
   await useHubMachinesStore.getState().sync();
 }
 
-/** How often the hub is read again while the window is in the foreground (header: why 30 s). */
-export const HUB_RESYNC_MS = 30_000;
-/** The least time between two reads started by an event (focus, visibility, the relay). */
+/** The least time between a nudge's read and the read before it. */
 export const HUB_EVENT_RESYNC_GAP_MS = 5_000;
 
 export interface HubResync {
-  /** Read now, foreground or not, unless a read is in flight (the first read after sign-in). */
+  /** Read now (a push, the first read after sign-in); during a read, one more after it. */
   syncNow(): void;
-  /** The window entered or left the foreground: the interval runs only while it is in it. */
-  setForeground(foreground: boolean): void;
-  /** Something suggests the list moved (focus, a hub Mac's connection): read if in foreground. */
+  /** Something suggests the list moved (a hub Mac's connection): read unless one was just made. */
   nudge(): void;
   stop(): void;
 }
 
 /**
- * The schedule of hub reads, without React: a read every `intervalMs` while in the foreground, a
- * read on entering it and on a nudge, at least `gapMs` after the previous read for anything
- * event-driven, and never a second read while one is in flight. A read that failed retryably
- * waits the larger of `intervalMs` and the back-off, and holds back every event-driven read meanwhile.
+ * The hub reads, without React and without a timer of their own: a read on `syncNow`, a nudge's
+ * read at least `gapMs` after the previous one, never two at once. A read that failed retryably is
+ * asked again after the back-off, and holds back every other read meanwhile.
  */
 export function createHubResync({
   sync,
-  intervalMs = HUB_RESYNC_MS,
   gapMs = HUB_EVENT_RESYNC_GAP_MS,
   now = Date.now,
   random,
 }: {
   sync: () => Promise<void>;
-  intervalMs?: number;
   gapMs?: number;
   now?: () => number;
   random?: BackoffClock["random"];
 }): HubResync {
   const backoff = new Backoff({ now, random });
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  let foreground = false;
+  let retry: ReturnType<typeof setTimeout> | null = null;
+  let stopped = false;
   let inFlight = false;
+  let again = false;
   let lastStartedAt = Number.NEGATIVE_INFINITY;
 
-  const clear = () => {
-    if (timer !== null) clearTimeout(timer);
-    timer = null;
-  };
-  const schedule = (delayMs: number) => {
-    clear();
-    if (foreground) timer = setTimeout(run, delayMs);
-  };
-  /** One read; resolves with how long to wait before the next. */
-  const readOnce = async (): Promise<number> => {
-    try {
-      await sync();
-      backoff.succeed();
-      return intervalMs;
-    } catch (error) {
-      const failure = retryableFailure(error);
-      return failure ? Math.max(intervalMs, backoff.fail(failure.retryAfterMs)) : intervalMs;
-    }
-  };
   const run = () => {
-    if (inFlight) return;
+    if (stopped) return;
+    if (inFlight) {
+      again = true;
+      return;
+    }
+    if (retry !== null) return;
     inFlight = true;
     lastStartedAt = now();
     void (async () => {
-      const delayMs = await readOnce();
+      try {
+        await sync();
+        backoff.succeed();
+      } catch (error) {
+        const failure = retryableFailure(error);
+        if (failure && !stopped) {
+          again = false;
+          retry = setTimeout(() => {
+            retry = null;
+            run();
+          }, backoff.fail(failure.retryAfterMs));
+        }
+      }
       inFlight = false;
-      schedule(delayMs);
+      if (again) {
+        again = false;
+        run();
+      }
     })();
-  };
-  const runIfDue = () => {
-    if (now() - lastStartedAt >= gapMs && backoff.waitMs() === 0) run();
   };
 
   return {
     syncNow: run,
-    setForeground(next) {
-      if (!next) {
-        foreground = false;
-        clear();
-        return;
-      }
-      if (foreground) return;
-      foreground = true;
-      if (!inFlight) schedule(intervalMs);
-      runIfDue();
-    },
     nudge() {
-      if (foreground) runIfDue();
+      if (now() - lastStartedAt >= gapMs) run();
     },
     stop() {
-      foreground = false;
-      clear();
+      stopped = true;
+      if (retry !== null) clearTimeout(retry);
+      retry = null;
     },
   };
 }
@@ -361,8 +340,6 @@ function hubServerIds(machines: readonly HubMachineView[]): readonly string[] {
  */
 export function GrouponHubSync() {
   const ready = useHostRegistryStatus() === "ready";
-  const visible = useAppVisible();
-  const focused = useAppActivelyVisible();
   const machines = useHubMachinesStore((state) => state.machines);
   const [serverIds, setServerIds] = useState(EMPTY_SERVER_IDS);
   const online = useOnlineServerIds(serverIds);
@@ -381,11 +358,12 @@ export function GrouponHubSync() {
     if (ready) resync.syncNow();
   }, [ready, resync]);
   useEffect(() => {
-    if (ready) resync.setForeground(visible);
-  }, [ready, visible, resync]);
-  useEffect(() => {
-    if (ready && focused) resync.nudge();
-  }, [ready, focused, resync]);
+    if (!ready) return;
+    return subscribeHubPush((event) => {
+      if (event.kind === "resync" || (event.type === "DESK_RELAY" && event.change === "machines"))
+        resync.syncNow();
+    });
+  }, [ready, resync]);
   useEffect(() => {
     if (ready) resync.nudge();
   }, [ready, online, resync]);

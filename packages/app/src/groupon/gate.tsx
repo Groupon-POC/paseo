@@ -45,6 +45,7 @@ import {
   type GrouponEnvironmentId,
 } from "./environments";
 import { useHideShellEnvironmentBadge } from "./environment-badge";
+import { GrouponHubPush } from "./hub-push-sync";
 import { GrouponHubSync } from "./hub-sync";
 import { GateInstallCard } from "./install-card";
 import { launchedStandalone } from "./install-card-model";
@@ -110,6 +111,7 @@ export function GrouponGate({ children }: { children: ReactNode }) {
     return (
       <>
         {children}
+        <GrouponHubPush />
         <GrouponHubSync />
       </>
     );

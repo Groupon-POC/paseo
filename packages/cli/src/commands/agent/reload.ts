@@ -1,4 +1,5 @@
 import { Command } from "commander";
+import type { FetchAgentsEntry } from "@getpaseo/client/internal/daemon-client";
 import { connectToDaemon, resolveAgentId } from "../../utils/client.js";
 import type {
   CommandOptions,
@@ -52,7 +53,7 @@ export async function runReloadCommand(
 
   try {
     const agentsPayload = await client.fetchAgents({ filter: { includeArchived: true } });
-    const agents = agentsPayload.entries.map((entry) => entry.agent);
+    const agents = agentsPayload.entries.map((entry: FetchAgentsEntry) => entry.agent);
     const agentId = resolveAgentId(agentIdArg, agents);
     if (!agentId) {
       const error: CommandError = {

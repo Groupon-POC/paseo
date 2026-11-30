@@ -1,4 +1,6 @@
 import { HOST_ROUTE_OPCODE, decodeHostRouteFrame, type HostRouteFrame } from "./host-route.js";
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a browser frame (0x20) is one more kind.
+import { BrowserStreamOpcode, decodeBrowserFrame, type BrowserStreamFrame } from "./browser.js";
 import {
   decodeFileTransferFrame,
   FileTransferOpcode,
@@ -13,7 +15,8 @@ import {
 export type BinaryFrame =
   | { kind: "host_route"; frame: HostRouteFrame }
   | { kind: "terminal"; frame: TerminalStreamFrame }
-  | { kind: "file_transfer"; frame: FileTransferFrame };
+  | { kind: "file_transfer"; frame: FileTransferFrame }
+  | { kind: "browser"; frame: BrowserStreamFrame };
 
 export function decodeBinaryFrame(bytes: Uint8Array): BinaryFrame | null {
   switch (bytes[0]) {
@@ -34,6 +37,10 @@ export function decodeBinaryFrame(bytes: Uint8Array): BinaryFrame | null {
     case FileTransferOpcode.FileEnd: {
       const frame = decodeFileTransferFrame(bytes);
       return frame ? { kind: "file_transfer", frame } : null;
+    }
+    case BrowserStreamOpcode.Frame: {
+      const frame = decodeBrowserFrame(bytes);
+      return frame ? { kind: "browser", frame } : null;
     }
     default:
       return null;

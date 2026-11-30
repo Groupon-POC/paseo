@@ -1,4 +1,5 @@
 import type { Command } from "commander";
+import type { FetchAgentsEntry } from "@getpaseo/client/internal/daemon-client";
 import { connectToDaemon, resolveAgentId } from "../../utils/client.js";
 import type {
   CommandError,
@@ -31,7 +32,7 @@ export async function runDetachCommand(
     const payload = await client.fetchAgents({ filter: { includeArchived: true } });
     const agentId = resolveAgentId(
       agentIdArg,
-      payload.entries.map((entry) => entry.agent),
+      payload.entries.map((entry: FetchAgentsEntry) => entry.agent),
     );
     if (!agentId) {
       throw {

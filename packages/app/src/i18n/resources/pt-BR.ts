@@ -588,6 +588,7 @@ export const ptBR: TranslationResources = {
         dismissError: "Dismiss",
         queued: "The browser tab opens when the workspace is ready.",
         unavailableReason: "This computer cannot open browser tabs: {{reason}}",
+        opening: "Opening the page…",
       },
       unavailable: {
         title: "O navegador é exclusivo do desktop",

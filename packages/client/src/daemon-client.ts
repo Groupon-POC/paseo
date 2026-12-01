@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): sendAgentMessage may name the prompt's author; a relay rollover reconnects at once, unannounced; archiving a workspace outwaits its worktree's removal. The reconnect back-off starts over only after a connection stayed up 30 s, so a server that drops each connection at once is retried ever more slowly (ENC-12144). The daemon's browser tabs: list, create, close, navigate, viewport, input, the frame stream (`browser.*`).
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): sendAgentMessage may name the prompt's author; a relay rollover reconnects at once, unannounced; archiving a workspace outwaits its worktree's removal. The reconnect back-off starts over only after a connection stayed up 30 s, so a server that drops each connection at once is retried ever more slowly (ENC-12144). The daemon's browser tabs: list, create, close, navigate, viewport, input, the frame stream (`browser.*`); a window hosting their pages (`browser.page_host.*`, `browser.page.*`).
 import {
   HOST_ROUTE_OPCODE,
   encodeHostRouteFrame,
@@ -125,6 +125,9 @@ import type {
   BrowserStreamSubscribeResponse,
   BrowserStreamViewer,
   BrowserTabViewport,
+  BrowserPageCommandResponse,
+  BrowserPageEvent,
+  BrowserPageHostRegisterRequest,
   CloseItemsResponse,
   KillTerminalResponse,
   CaptureTerminalResponse,
@@ -6499,6 +6502,31 @@ export class DaemonClient {
   /** The viewer drew frame `seq`; without the ack the daemon holds the next frame. */
   ackBrowserFrame(browserId: string, seq: number): void {
     this.sendSessionMessage({ type: "browser.stream.ack", browserId, seq });
+  }
+
+  /**
+   * This window hosts the pages of the daemon's browser tabs as its own webviews
+   * (`browser.page_host.*`): the daemon's page commands arrive as updates of this subscription
+   * (`browser.page.command.request`), answered with `sendBrowserPageCommandResponse`.
+   */
+  registerBrowserPageHost(
+    registration: Omit<BrowserPageHostRegisterRequest, "type" | "requestId">,
+    options?: { signal?: AbortSignal },
+  ): OwnedSubscription<CorrelatedResponsePayload<"browser.page_host.register.response">> {
+    return this.observe(
+      "browser.page_host.register.response",
+      { type: "browser.page_host.register.request", ...registration },
+      options,
+    );
+  }
+
+  sendBrowserPageCommandResponse(payload: BrowserPageCommandResponse["payload"]): void {
+    this.sendSessionMessageStrict({ type: "browser.page.command.response", payload });
+  }
+
+  /** What a hosted page did; fire and forget, like input. */
+  sendBrowserPageEvent(pageId: string, event: BrowserPageEvent): void {
+    this.sendSessionMessage({ type: "browser.page.event", pageId, event });
   }
 
   /**

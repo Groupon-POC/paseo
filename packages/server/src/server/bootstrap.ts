@@ -167,6 +167,8 @@ import { DaemonConfigBrowserToolsPolicy } from "./browser-tools/policy.js";
 import { DaemonBrowserManager } from "../browser/daemon-browser-manager.js";
 import { createDaemonBrowserHost } from "../browser/daemon-browser-host.js";
 import { createPlaywrightBrowserRuntime } from "../browser/playwright-runtime.js";
+import { WindowBrowserRuntime } from "../browser/window-browser-runtime.js";
+import type { DaemonBrowserRuntime } from "../browser/browser-runtime.js";
 import { WorkspaceGitServiceImpl } from "./workspace-git-service.js";
 import { isWorkspaceOnSharedTrunk } from "../groupon/shared-trunk.js";
 import { startMcpToolTitles, stopMcpToolTitles } from "../groupon/mcp-tool-titles.js";
@@ -649,13 +651,14 @@ export async function createPaseoDaemon(
     logger: logger.child({ module: "browser-tools" }),
   });
   const daemonBrowserLogger = logger.child({ module: "daemon-browser" });
+  const { browserPageHostRuntime, browserRuntime } = createDaemonBrowserRuntime(
+    config.paseoHome,
+    daemonBrowserLogger,
+  );
   const daemonBrowserManager = new DaemonBrowserManager({
     paseoHome: config.paseoHome,
     logger: daemonBrowserLogger,
-    runtime: createPlaywrightBrowserRuntime({
-      paseoHome: config.paseoHome,
-      logger: daemonBrowserLogger,
-    }),
+    runtime: browserRuntime,
   });
   const unregisterDaemonBrowserHost = browserToolsBroker.registerClient(
     createDaemonBrowserHost({
@@ -1855,6 +1858,7 @@ export async function createPaseoDaemon(
               orchestrationSkills,
               workspaceLabelService,
               daemonBrowserManager,
+              browserPageHostRuntime,
             );
             pluginRuntime.bindPaseoSessionHost(wsServer);
             await pluginRuntime.start();
@@ -2036,4 +2040,24 @@ async function closeAllAgents(logger: Logger, agentManager: AgentManager): Promi
       }
     }),
   );
+}
+
+/**
+ * Groupon Desk: on a Mac the work window hosts every browser tab's page as its own webview (the
+ * person sees the page, not a stream of it); a Linux hand has no window and runs the headless
+ * browser.
+ */
+function createDaemonBrowserRuntime(
+  paseoHome: string,
+  logger: Logger,
+  platform: NodeJS.Platform = process.platform,
+): { browserPageHostRuntime: WindowBrowserRuntime | null; browserRuntime: DaemonBrowserRuntime } {
+  if (platform === "darwin") {
+    const browserPageHostRuntime = new WindowBrowserRuntime({ logger });
+    return { browserPageHostRuntime, browserRuntime: browserPageHostRuntime };
+  }
+  return {
+    browserPageHostRuntime: null,
+    browserRuntime: createPlaywrightBrowserRuntime({ paseoHome, logger }),
+  };
 }

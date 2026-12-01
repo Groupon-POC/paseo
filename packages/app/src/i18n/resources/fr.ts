@@ -589,6 +589,7 @@ export const fr: TranslationResources = {
         dismissError: "Dismiss",
         queued: "The browser tab opens when the workspace is ready.",
         unavailableReason: "This computer cannot open browser tabs: {{reason}}",
+        opening: "Opening the page…",
       },
       unavailable: {
         title: "Le navigateur est réservé à l’app de bureau",

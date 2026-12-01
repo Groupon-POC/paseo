@@ -1,4 +1,4 @@
-// Added for Groupon Desk (fork of Paseo, Apache-2.0): the Browser tab of a daemon-hosted page, one pane for the web, Electron and a phone: the toolbar drives the tab through the daemon, the surface shows its pictures and sends input back.
+// Added for Groupon Desk (fork of Paseo, Apache-2.0): the Browser tab of a daemon-hosted page, one pane for the web, Electron and a phone: the toolbar drives the tab through the daemon; the surface is the page itself when this window hosts it, else its pictures with input sent back.
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -40,6 +40,7 @@ import { buildBrowsersQueryKey } from "@/screens/workspace/browsers/state";
 import { useSessionStore } from "@/stores/session-store";
 import type { Theme } from "@/styles/theme";
 import { openExternalUrl } from "@/utils/open-external-url";
+import { HostedBrowserSurface, useThisWindowHostsPage } from "./hosted-browser-surface";
 import { isUrlFieldShortcut } from "./remote-browser-input";
 import { RemoteBrowserSurface } from "./remote-browser-surface";
 import type { RemoteBrowserSurfaceStatus } from "./surface-contract";
@@ -306,6 +307,68 @@ function ClosedState({ computerName }: { computerName: string }) {
   );
 }
 
+/** One error shows at a time, the action's first; dismissed, it stays away until a different one. */
+function usePaneError(input: {
+  actionError: string | null;
+  clearActionError: () => void;
+  streamError: string | null;
+  tabError: string | null;
+}) {
+  const [dismissedError, setDismissedError] = useState<string | null>(null);
+  const errorText = input.actionError ?? input.streamError ?? input.tabError;
+  const visibleError = errorText !== dismissedError ? errorText : null;
+  const { clearActionError } = input;
+  const dismissError = useCallback(() => {
+    setDismissedError(errorText);
+    clearActionError();
+  }, [clearActionError, errorText]);
+  return { visibleError, dismissError };
+}
+
+/** The page itself when this window hosts it (`hostedViewport` set), else the daemon's stream of it. */
+function BrowserTabSurface({
+  browserId,
+  client,
+  hostedViewport,
+  isConnected,
+  isPresented,
+  onFocusPane,
+  onStatus,
+  onUrlFieldShortcut,
+}: {
+  browserId: string;
+  client: DaemonClient | null;
+  hostedViewport: BrowserTabViewport | null;
+  isConnected: boolean;
+  isPresented: boolean;
+  onFocusPane?: () => void;
+  onStatus: (status: RemoteBrowserSurfaceStatus) => void;
+  onUrlFieldShortcut: () => void;
+}) {
+  if (hostedViewport) {
+    return (
+      <HostedBrowserSurface
+        browserId={browserId}
+        viewport={hostedViewport}
+        isActive={isPresented}
+        onFocusPane={onFocusPane}
+        testID={`hosted-browser-surface-${browserId}`}
+      />
+    );
+  }
+  return (
+    <RemoteBrowserSurface
+      client={client}
+      browserId={browserId}
+      isActive={isConnected && isPresented}
+      onStatus={onStatus}
+      onFocusPane={onFocusPane}
+      onUrlFieldShortcut={onUrlFieldShortcut}
+      testID={`remote-browser-surface-${browserId}`}
+    />
+  );
+}
+
 /** Puts the caret in the URL field with its text selected, as Meta or Control with L does. */
 function focusUrlInput(input: EditingTextInputHandle | null): void {
   if (!input) return;
@@ -342,7 +405,8 @@ export function RemoteBrowserPane({
   const [surfaceStatus, setSurfaceStatus] = useState<RemoteBrowserSurfaceStatus>({
     kind: "connecting",
   });
-  const [dismissedError, setDismissedError] = useState<string | null>(null);
+  // The page's host is this window: the webview is the surface, nothing streams or connects.
+  const hostedHere = useThisWindowHostsPage(tab?.pageHostClientId);
   const urlInputRef = useRef<EditingTextInputHandle | null>(null);
   const focusUrlField = useCallback(() => focusUrlInput(urlInputRef.current), []);
 
@@ -358,16 +422,16 @@ export function RemoteBrowserPane({
     return () => window.removeEventListener("keydown", handleKeyDown, true);
   }, [focusUrlField, isInteractive]);
 
-  const streamError = surfaceStatus.kind === "error" ? surfaceStatus.message : null;
-  const errorText = actions.actionError ?? streamError ?? tab?.lastError ?? null;
-  const visibleError = errorText !== dismissedError ? errorText : null;
-  const dismissError = useCallback(() => {
-    setDismissedError(errorText);
-    actions.clearError();
-  }, [actions, errorText]);
+  const { visibleError, dismissError } = usePaneError({
+    actionError: actions.actionError,
+    clearActionError: actions.clearError,
+    streamError: surfaceStatus.kind === "error" ? surfaceStatus.message : null,
+    tabError: tab?.lastError ?? null,
+  });
 
   const closed = (listed && tab === null) || surfaceStatus.kind === "ended";
-  const showConnecting = !closed && (surfaceStatus.kind === "connecting" || !isConnected);
+  const showConnecting =
+    !closed && !hostedHere && (surfaceStatus.kind === "connecting" || !isConnected);
 
   return (
     <View style={styles.container}>
@@ -393,14 +457,15 @@ export function RemoteBrowserPane({
         {closed ? (
           <ClosedState computerName={computerName} />
         ) : (
-          <RemoteBrowserSurface
-            client={client}
+          <BrowserTabSurface
             browserId={browserId}
-            isActive={isConnected && isPresented}
-            onStatus={setSurfaceStatus}
+            client={client}
+            hostedViewport={hostedHere ? (tab?.viewport ?? null) : null}
+            isConnected={isConnected}
+            isPresented={isPresented}
             onFocusPane={onFocusPane}
+            onStatus={setSurfaceStatus}
             onUrlFieldShortcut={focusUrlField}
-            testID={`remote-browser-surface-${browserId}`}
           />
         )}
         {showConnecting ? <ConnectingState url={tabUrl} isConnected={isConnected} /> : null}

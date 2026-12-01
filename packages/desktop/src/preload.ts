@@ -137,6 +137,11 @@ contextBridge.exposeInMainWorld("paseoDesktop", {
     ) => ipcRenderer.invoke("paseo:browser:capture-element", browserId, rect),
     copyElement: (payload: { text?: string; imageDataUrl?: string }) =>
       ipcRenderer.invoke("paseo:browser:copy-element", payload),
+    // Groupon Desk: the protocol of a webview this window hosts for the daemon's browser tabs.
+    cdpAttach: (browserId: string) => ipcRenderer.invoke("paseo:browser:cdp-attach", browserId),
+    cdpSend: (browserId: string, method: string, params?: Record<string, unknown>) =>
+      ipcRenderer.invoke("paseo:browser:cdp-send", browserId, method, params),
+    cdpDetach: (browserId: string) => ipcRenderer.invoke("paseo:browser:cdp-detach", browserId),
   },
 });
 

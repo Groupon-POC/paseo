@@ -1,4 +1,4 @@
-// Added for Groupon Desk (fork of Paseo, Apache-2.0): the daemon's own browser and its tabs: one persistent Chromium with one profile on the agent's Mac, tabs that outlive every window, their pages opened on first use, their frames streamed to viewers.
+// Added for Groupon Desk (fork of Paseo, Apache-2.0): the daemon's browser tabs: pages of one browser behind the runtime interface (headless Chromium, or the work window on this Mac hosting them as its webviews), tabs that outlive every window, their pages opened on first use, their frames streamed to viewers.
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -172,6 +172,7 @@ export class DaemonBrowserManager {
   private readonly tabsFile: string;
   private browser: Promise<DaemonBrowserInstance> | null = null;
   private browserGeneration = 0;
+  private browserGoneMessage = "The browser exited; the tab opens again on its next use.";
   private closed = false;
   private nextNumericId = 1;
   private persistQueue: Promise<void> = Promise.resolve();
@@ -530,6 +531,7 @@ export class DaemonBrowserManager {
       viewport: tab.record.viewport,
       pageSize: tab.pageSize,
       createdAt: tab.record.createdAt,
+      pageHostClientId: tab.live?.page.hostClientId ?? null,
     };
   }
 
@@ -624,6 +626,7 @@ export class DaemonBrowserManager {
         },
         "daemon_browser_launched",
       );
+      if (launched.instance.goneMessage) this.browserGoneMessage = launched.instance.goneMessage;
       launched.instance.onDisconnected(() => this.handleBrowserGone(generation));
       return launched.instance;
     })();
@@ -643,7 +646,7 @@ export class DaemonBrowserManager {
       if (!tab.live) continue;
       tab.live = null;
       tab.isLoading = false;
-      tab.lastError = "The browser exited; the tab opens again on its next use.";
+      tab.lastError = this.browserGoneMessage;
       this.endScreencast(tab, "browser exited");
       this.markChanged(tab.record.workspaceId);
     }
@@ -662,7 +665,11 @@ export class DaemonBrowserManager {
   private async openPage(tab: TabState): Promise<LiveTab> {
     const instance = await this.ensureBrowser();
     if (tab.closing) throw new BrowserTabNotFoundError(tab.record.browserId);
-    const page = await instance.newPage();
+    const page = await instance.newPage({
+      browserId: tab.record.browserId,
+      workspaceId: tab.record.workspaceId,
+      viewport: tab.record.viewport,
+    });
     if (tab.closing) {
       await page.close().catch(() => undefined);
       throw new BrowserTabNotFoundError(tab.record.browserId);
@@ -683,7 +690,9 @@ export class DaemonBrowserManager {
       this.attachPageListeners(tab, live);
       cdp.on("Page.screencastFrame", (params) => this.handleScreencastFrame(tab, live, params));
       await cdp.send("Page.enable");
-      await cdp.send("Emulation.setUserAgentOverride", { userAgent: instance.userAgent });
+      if (instance.userAgent !== null) {
+        await cdp.send("Emulation.setUserAgentOverride", { userAgent: instance.userAgent });
+      }
       await this.applyMetrics(tab, live);
       if (tab.record.url !== "about:blank") {
         this.startNavigation(tab, tab.record.url);
@@ -758,6 +767,21 @@ export class DaemonBrowserManager {
       for (const collector of tab.dialogCollectors) collector.push(event);
       const settle = dialogAcceptValue(event.type) ? dialog.accept() : dialog.dismiss();
       void settle.catch(() => undefined);
+    });
+    live.page.on("resized", (size) => {
+      if (!stillLive()) return;
+      const pageSize = { width: clampDimension(size.width), height: clampDimension(size.height) };
+      const dpr = Math.min(Math.max(size.deviceScaleFactor, 1), MAX_DEVICE_SCALE_FACTOR);
+      if (
+        tab.pageSize?.width === pageSize.width &&
+        tab.pageSize.height === pageSize.height &&
+        tab.deviceScaleFactor === dpr
+      ) {
+        return;
+      }
+      tab.pageSize = pageSize;
+      tab.deviceScaleFactor = dpr;
+      this.markChanged(tab.record.workspaceId);
     });
     live.page.on("popup", (popup) => {
       if (!tab.popupRefused) {
@@ -862,6 +886,12 @@ export class DaemonBrowserManager {
   }
 
   private async applyMetrics(tab: TabState, live: LiveTab): Promise<void> {
+    if (live.page.setViewport) {
+      // The window lays the page out (its pane in responsive mode, the preset when fixed) and
+      // reports the size through `resized`; a remote viewer's pane never resizes it.
+      await live.page.setViewport(tab.record.viewport);
+      return;
+    }
     const metrics = this.resolveMetrics(tab);
     await live.cdpQueue.run(() =>
       live.cdp.send("Emulation.setDeviceMetricsOverride", {

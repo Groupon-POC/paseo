@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a user message carries an optional author (send_agent_message, send_agent_message_request, the timeline's user_message); a creation snapshot names the step it is on (`step`). A directory source may ask to stay in place on a shared trunk (`inPlaceOnTrunk`). A shell detail may carry its `description`. The daemon's browser tabs (`browser.*`, `features.daemonBrowser`, `capabilities.browser`).
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a user message carries an optional author (send_agent_message, send_agent_message_request, the timeline's user_message); a creation snapshot names the step it is on (`step`). A directory source may ask to stay in place on a shared trunk (`inPlaceOnTrunk`). A shell detail may carry its `description`. The daemon's browser tabs (`browser.*`, `features.daemonBrowser`, `capabilities.browser`); a window on the hand's own Mac hosts their pages (`browser.page_host.*`, `browser.page.*`, `features.browserPageHost`).
 import { AgentMessageSchema } from "./agent-message.js";
 import {
   HostsListRequestSchema,
@@ -3139,6 +3139,8 @@ export const BrowserTabInfoSchema = z.object({
   viewport: BrowserTabViewportSchema,
   pageSize: BrowserTabPageSizeSchema.nullable(),
   createdAt: z.number(),
+  /** The client id of the window whose webview is this tab's page; null while no window hosts it. */
+  pageHostClientId: z.string().nullable().optional(),
 });
 
 export const BrowserListTabsRequestSchema = z.object({
@@ -3253,6 +3255,84 @@ export const BrowserInputSchema = z.object({
   type: z.literal("browser.input"),
   browserId: z.string(),
   event: BrowserInputEventSchema,
+});
+
+// Groupon Desk: a window on the hand's own Mac hosts the pages of the daemon's browser tabs as
+// its own webviews (`browser.page_host.*`, `browser.page.*`). The daemon asks the window to open,
+// drive and close a page (`browser.page.command.request`), the window answers
+// (`browser.page.command.response`) and reports what the page does (`browser.page.event`); the
+// person at that window sees the page itself, every other window the daemon's frame stream.
+export const BrowserPageHostRegisterRequestSchema = z.object({
+  type: z.literal("browser.page_host.register.request"),
+  requestId: z.string(),
+  hostKind: z.string().min(1),
+  /** The webview's user agent, so the daemon never overrides it with a headless one. */
+  userAgent: z.string().optional(),
+});
+
+export const BrowserPageCommandSchema = z.discriminatedUnion("kind", [
+  /** Make the page: a blank webview sized by `viewport`; the daemon navigates it next. */
+  z.object({
+    kind: z.literal("open"),
+    browserId: z.string(),
+    workspaceId: z.string(),
+    viewport: BrowserTabViewportSchema,
+  }),
+  z.object({ kind: z.literal("close") }),
+  z.object({ kind: z.literal("goto"), url: z.string() }),
+  z.object({ kind: z.literal("back") }),
+  z.object({ kind: z.literal("forward") }),
+  z.object({ kind: z.literal("reload") }),
+  z.object({ kind: z.literal("title") }),
+  z.object({ kind: z.literal("evaluate"), code: z.string() }),
+  z.object({
+    kind: z.literal("cdp"),
+    method: z.string().min(1),
+    params: z.record(z.string(), z.unknown()).optional(),
+  }),
+  z.object({ kind: z.literal("set_viewport"), viewport: BrowserTabViewportSchema }),
+]);
+
+export const BrowserPageEventSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("navigated"), url: z.string() }),
+  z.object({ kind: z.literal("domcontentloaded") }),
+  z.object({ kind: z.literal("load") }),
+  z.object({ kind: z.literal("close") }),
+  z.object({ kind: z.literal("crash") }),
+  z.object({
+    kind: z.literal("console"),
+    level: z.string(),
+    text: z.string(),
+    url: z.string().optional(),
+    line: z.number().int().nonnegative().optional(),
+  }),
+  z.object({
+    kind: z.literal("cdp"),
+    method: z.string().min(1),
+    params: z.record(z.string(), z.unknown()),
+  }),
+  z.object({
+    kind: z.literal("resized"),
+    width: z.number().int().positive().max(10_000),
+    height: z.number().int().positive().max(10_000),
+    deviceScaleFactor: z.number().positive().max(4),
+  }),
+]);
+
+export const BrowserPageCommandResponseSchema = z.object({
+  type: z.literal("browser.page.command.response"),
+  payload: z.object({
+    requestId: z.string(),
+    pageId: z.string(),
+    result: z.unknown().optional(),
+    error: z.string().optional(),
+  }),
+});
+
+export const BrowserPageEventMessageSchema = z.object({
+  type: z.literal("browser.page.event"),
+  pageId: z.string(),
+  event: BrowserPageEventSchema,
 });
 
 export const KillTerminalRequestSchema = z.object({
@@ -3601,6 +3681,9 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   BrowserStreamSubscribeRequestSchema,
   BrowserStreamAckSchema,
   BrowserInputSchema,
+  BrowserPageHostRegisterRequestSchema,
+  BrowserPageCommandResponseSchema,
+  BrowserPageEventMessageSchema,
   ChatCreateRequestSchema,
   ChatListRequestSchema,
   ChatInspectRequestSchema,
@@ -3807,6 +3890,8 @@ export const ServerInfoStatusPayloadSchema = z
         internalAgents: z.boolean().optional(),
         /** Groupon Desk: the daemon hosts browser tabs (`browser.*`); without it the window has none. */
         daemonBrowser: z.boolean().optional(),
+        /** Groupon Desk: a window on this Mac may host the pages of the daemon's browser tabs (`browser.page_host.*`). */
+        browserPageHost: z.boolean().optional(),
         // COMPAT(internalWorkspaces): added in v0.9.0; remove gate after 2027-03-17.
         internalWorkspaces: z.boolean().optional(),
         backgroundWorkspaces: z.boolean().optional(),
@@ -6787,6 +6872,21 @@ export const BrowserStreamEndedSchema = z.object({
   }),
 });
 
+// Groupon Desk: the daemon's side of a window hosting its browser tabs' pages.
+export const BrowserPageHostRegisterResponseSchema = z.object({
+  type: z.literal("browser.page_host.register.response"),
+  payload: z.object({ requestId: z.string(), subscriptionId: z.string() }),
+});
+
+/** Rides the host's registration, so it reaches the one window that hosts the page. */
+export const BrowserPageCommandRequestSchema = z.object({
+  type: z.literal("browser.page.command.request"),
+  requestId: z.string(),
+  pageId: z.string(),
+  command: BrowserPageCommandSchema,
+  subscriptionId: z.string().optional(),
+});
+
 export const CreateTerminalResponseSchema = z.object({
   type: z.literal("create_terminal_response"),
   payload: z.object({
@@ -7414,6 +7514,8 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   BrowserSetViewportResponseSchema,
   BrowserStreamSubscribeResponseSchema,
   BrowserStreamEndedSchema,
+  BrowserPageHostRegisterResponseSchema,
+  BrowserPageCommandRequestSchema,
   TerminalStreamExitSchema,
   TerminalAttentionRequiredSchema,
   ChatCreateResponseSchema,
@@ -7902,6 +8004,13 @@ export type BrowserStreamSubscribeResponse = z.infer<typeof BrowserStreamSubscri
 export type BrowserStreamAck = z.infer<typeof BrowserStreamAckSchema>;
 export type BrowserStreamEnded = z.infer<typeof BrowserStreamEndedSchema>;
 export type BrowserInput = z.infer<typeof BrowserInputSchema>;
+export type BrowserPageHostRegisterRequest = z.infer<typeof BrowserPageHostRegisterRequestSchema>;
+export type BrowserPageHostRegisterResponse = z.infer<typeof BrowserPageHostRegisterResponseSchema>;
+export type BrowserPageCommand = z.infer<typeof BrowserPageCommandSchema>;
+export type BrowserPageCommandRequest = z.infer<typeof BrowserPageCommandRequestSchema>;
+export type BrowserPageCommandResponse = z.infer<typeof BrowserPageCommandResponseSchema>;
+export type BrowserPageEvent = z.infer<typeof BrowserPageEventSchema>;
+export type BrowserPageEventMessage = z.infer<typeof BrowserPageEventMessageSchema>;
 export type TerminalCell = z.infer<typeof TerminalCellSchema>;
 export type TerminalCursorStyle = z.infer<typeof TerminalCursorStyleSchema>;
 export type TerminalCursor = z.infer<typeof TerminalCursorSchema>;

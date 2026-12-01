@@ -55,7 +55,9 @@ import type {
 } from "../terminal/terminal-manager.js";
 import { TerminalSessionController } from "../terminal/terminal-session-controller.js";
 import { BrowserSessionController } from "../browser/browser-session-controller.js";
+import { BrowserPageHostController } from "../browser/browser-page-host-controller.js";
 import type { DaemonBrowserManager } from "../browser/daemon-browser-manager.js";
+import type { WindowBrowserRuntime } from "../browser/window-browser-runtime.js";
 import { DAEMON_BROWSER_HOST_ID } from "../browser/daemon-browser-host.js";
 import type { TerminalActivity } from "@getpaseo/protocol/terminal-activity";
 import type { BinaryFrame } from "@getpaseo/protocol/binary-frames/index";
@@ -664,6 +666,8 @@ export interface SessionOptions {
   terminalManager: TerminalManager | null;
   /** Groupon Desk: the daemon's own browser; absent, every `browser.*` request is refused. */
   daemonBrowserManager?: DaemonBrowserManager | null;
+  /** Groupon Desk: on a Mac, the owner's window hosts the browser tabs' pages (`browser.page_host.*`). */
+  browserPageHostRuntime?: WindowBrowserRuntime | null;
   providerSnapshotManager: ProviderSnapshotManager;
   hubExecutionAgents?: HubExecutionAgents;
   hubRelationships?: HubRelationshipManagement;
@@ -930,6 +934,7 @@ export class Session {
   private readonly workspaceUpdateTails = new Map<string, Promise<void>>();
   private readonly terminalManager: TerminalManager | null;
   private readonly browserController: BrowserSessionController;
+  private readonly browserPageHostController: BrowserPageHostController;
   private readonly daemonBrowserHosted: boolean;
   /** Groupon Desk: the workspace this window last showed an agent of, for the browser broker. */
   private lastShownWorkspaceId: string | null = null;
@@ -1281,6 +1286,13 @@ export class Session {
       allowsPermission: (permission) => this.authorization.allowsPermission(permission),
       sessionLogger: this.sessionLogger,
       getClientBufferedAmount: (source) => this.getTransportBufferedAmount(source),
+    });
+    this.browserPageHostController = new BrowserPageHostController({
+      runtime: options.browserPageHostRuntime,
+      clientId: this.clientId,
+      emit: (msg) => this.emit(msg),
+      allowsPermission: (permission) => this.authorization.allowsPermission(permission),
+      sessionLogger: this.sessionLogger,
     });
     this.agentDirectory = new AgentDirectory({
       manager: this.agentManager,
@@ -4056,10 +4068,12 @@ export class Session {
       case "workspace.script.stop.request":
         return this.handleWorkspaceScriptStopRequest(msg);
       default:
-        // Groupon Desk: the daemon's browser tabs ride the same chain as terminals.
+        // Groupon Desk: the daemon's browser tabs, and a window hosting their pages, ride the
+        // same chain as terminals.
         return (
           this.terminalController.dispatch(msg, this.delivery) ??
-          this.browserController.dispatch(msg, this.delivery)
+          this.browserController.dispatch(msg, this.delivery) ??
+          this.browserPageHostController.dispatch(msg, this.delivery)
         );
     }
   }

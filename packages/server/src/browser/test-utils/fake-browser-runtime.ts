@@ -135,6 +135,7 @@ export class FakePage implements DaemonBrowserPage {
     console: new Set(),
     dialog: new Set(),
     popup: new Set(),
+    resized: new Set(),
   };
 
   public url(): string {

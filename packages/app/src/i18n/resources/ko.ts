@@ -584,6 +584,7 @@ export const ko: TranslationResources = {
         dismissError: "Dismiss",
         queued: "The browser tab opens when the workspace is ready.",
         unavailableReason: "This computer cannot open browser tabs: {{reason}}",
+        opening: "Opening the page…",
       },
       unavailable: {
         title: "브라우저는 데스크톱 전용입니다",

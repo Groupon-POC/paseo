@@ -1349,51 +1349,81 @@ A workspace's Browser tab was an Electron webview inside one window with that wi
 sign-in of it, and the agent's browser tools reached a window registered as host, so they failed
 on a Mac whose window was closed. Since 2026-11-30 (the monorepo's
 `_documentation/design/groupon-desk-browser-on-the-hand-design.md`, ENC-13734, ledger WW-110)
-the browser is the daemon's, like a terminal:
+the browser is the daemon's, like a terminal; since 2026-12-01 (ENC-13897, the design's
+amendment) the page of a tab on a Mac is a webview of the work window on that Mac, and only the
+other windows see a stream of it:
 
-- **The daemon** (`packages/server/src/browser/`): one headless Chromium through `playwright-core`
-  (`playwright-runtime.ts`: Google Chrome when installed, else Playwright's Chromium under
-  `PLAYWRIGHT_BROWSERS_PATH` or `<paseoHome>/browsers`, installed on first use), one persistent
-  profile at `<paseoHome>/browser-profile`, the tab registry at `<paseoHome>/browsers.json`
+- **The daemon** (`packages/server/src/browser/`): the tab registry at `<paseoHome>/browsers.json`
   (`daemon-browser-manager.ts`: a tab outlives a restart, its page opens again on first use; a
-  listing never launches the browser). Each tab streams as JPEG frames from CDP's screencast, one
-  screencast per page shared by its viewers; input arrives as `browser.input` and becomes CDP
-  trusted input (`input-mapping.ts`). The agent's seventeen browser commands run in-process: the
-  Electron engine copied to `automation/` (its origin commit in each file's first line) over a
-  Playwright page (`playwright-tab-contents.ts`), registered in `BrowserToolsBroker` as a resident
-  host (`daemon-browser-host.ts`). `browser-session-controller.ts`
-  answers a connection's `browser.*` requests, keeps its stream slots and paces frames by the
-  viewer's acknowledgements (one frame in flight per viewer, the newest kept, 1 s timeout, a socket
-  over 4 MiB unsent waits). Owner only: a session without `daemon.manage` gets "Browser tabs are
-  only available to this Mac's owner", because the profile carries the person's sign-ins.
-  `PASEO_BROWSER_TOOLS_ENABLED` overrides `daemon.browserTools.enabled`, so the hand switches the
-  agent's tools on. `server_info` carries `features.daemonBrowser` and `capabilities.browser`.
+  listing never launches a browser), the pages behind one runtime interface (`browser-runtime.ts`).
+  On a Mac the runtime is the work window (`window-browser-runtime.ts`): the owner's window on this
+  Mac registers as the page host (`browser.page_host.register.request`, answered by
+  `browser-page-host-controller.ts` with an owned subscription), the daemon asks it to open, drive
+  and close a page (`browser.page.command.request`: open, goto, back, forward, reload, title,
+  evaluate, a protocol command, set_viewport, close), the window answers
+  (`browser.page.command.response`) and reports what the page does (`browser.page.event`: navigated,
+  domcontentloaded, load, close, crash, console, a protocol event, resized). The installed app's
+  window is preferred over a development one; when the window leaves, every tab says "The work
+  window closed; the tab opens again once a window on this Mac is back" and reopens in the next
+  window; with no window the capability (`server_info.capabilities.browser`) says to open the work
+  window. A window-hosted page lays itself out (the pane in responsive mode, the preset when fixed)
+  and reports its size; the daemon never emulates device metrics or a user agent on it. On Linux the
+  runtime is one headless Chromium through `playwright-core` (`playwright-runtime.ts`: Google Chrome
+  when installed, else Playwright's Chromium under `PLAYWRIGHT_BROWSERS_PATH` or
+  `<paseoHome>/browsers`, installed on first use) with one persistent profile at
+  `<paseoHome>/browser-profile`. Either way each tab streams as JPEG frames from CDP's screencast to
+  the windows that are not its host, one screencast per page shared by its viewers; remote input
+  arrives as `browser.input` and becomes CDP trusted input (`input-mapping.ts`). The agent's
+  seventeen browser commands run in-process: the Electron engine copied to `automation/` (its origin
+  commit in each file's first line) over the page (`playwright-tab-contents.ts`), registered in
+  `BrowserToolsBroker` as a resident host (`daemon-browser-host.ts`).
+  `browser-session-controller.ts` answers a connection's `browser.*` requests, keeps its stream slots
+  and paces frames by the viewer's acknowledgements (one frame in flight per viewer, the newest kept,
+  1 s timeout, a socket over 4 MiB unsent waits). Owner only: a session without `daemon.manage`
+  gets "Browser tabs are only available to this Mac's owner", because the pages carry the person's
+  sign-ins, and may not host pages either. `PASEO_BROWSER_TOOLS_ENABLED` overrides
+  `daemon.browserTools.enabled`, so the hand switches the agent's tools on. `server_info` carries
+  `features.daemonBrowser`, `features.browserPageHost` and `capabilities.browser`.
 - **The contract** (`packages/protocol`): `browser.list_tabs`, `browser.tabs.subscribe` answered by
   `browser.tabs.changed`, `browser.create_tab`, `browser.close_tab`, `browser.navigate`,
   `browser.set_viewport`, `browser.stream.subscribe` (a slot, like a terminal's),
   `browser.stream.ack`, `browser.stream.ended`, `browser.input`; the frame is binary opcode `0x20`
-  (`binary-frames/browser.ts`). Every field is additive and optional on both sides.
+  (`binary-frames/browser.ts`); a tab names its page's host (`pageHostClientId`). The page host:
+  `browser.page_host.register`, `browser.page.command.request` and `.response`, `browser.page.event`.
+  Every field is additive and optional on both sides.
 - **The client** (`packages/client`): `observeBrowserTabs`, `listBrowserTabs`, `createBrowserTab`,
   `closeBrowserTab`, `navigateBrowserTab`, `setBrowserTabViewport`, `sendBrowserInput`,
-  `ackBrowserFrame`, `observeBrowserStream` (`browser-stream-router.ts` routes frames by slot).
+  `ackBrowserFrame`, `observeBrowserStream` (`browser-stream-router.ts` routes frames by slot);
+  `registerBrowserPageHost`, `sendBrowserPageCommandResponse`, `sendBrowserPageEvent`.
 - **The window** (`packages/app`): the daemon's tabs are a replica query pushed by
   `browser.tabs.changed` (`screens/workspace/browsers/`), opened and closed in every window by
   `reconcileWorkspaceTabs` as terminals are; the one availability decision is
-  `desktop/browser/availability.ts` (`features.daemonBrowser` and the `daemon.manage` permission);
-  the remote pane (`desktop/browser/remote/`) serves web, Electron and native alike: a toolbar
-  (back, forward, reload or stop, the URL field, the device size menu, Open in your own browser,
-  "On <Mac>"), the picture letterboxed and never upscaled, pointer, wheel, key and paste input mapped
-  to the page's CSS pixels, each frame acknowledged after it is drawn. A daemon without the feature
-  keeps today's Electron webview path, tagged `COMPAT(daemonBrowser)`, planned out on 2027-06-01;
-  a window on such a daemon still registers as its browser automation host.
+  `desktop/browser/availability.ts` (`features.daemonBrowser` and the `daemon.manage` permission).
+  The pane (`desktop/browser/remote/`) serves web, Electron and native alike: a toolbar (back,
+  forward, reload or stop, the URL field, the device size menu, Open in your own browser,
+  "On <Mac>") driving the tab through the daemon, and a surface. A tab whose page this window hosts
+  (`pageHostClientId` is this window's client id) shows the webview itself
+  (`hosted-browser-surface.tsx`: presented into the pane while the tab is on screen, parked in the
+  resident host otherwise, native input); any other tab shows the stream
+  (`remote-browser-surface`: the picture letterboxed and never upscaled, pointer, wheel, key and
+  paste input mapped to the page's CSS pixels, each frame acknowledged after it is drawn). The page
+  host (`desktop/browser/host/page-host.ts`) is mounted by `runtime/host-runtime.ts` for the daemon
+  on this Mac alone (`groupon/browser-host-placement.ts`), in an Electron window of the owner, when
+  the daemon says `features.browserPageHost`: it makes each page as a resident webview
+  (`resident-webviews.ts`, the profile `persist:paseo-browser`), opens the page's protocol through
+  the main process (`packages/desktop/src/features/browser-cdp/ipc.ts`: attach, send, detach, the
+  events as `browser-cdp`) and answers the daemon's commands. A daemon without
+  `features.daemonBrowser` keeps the old Electron webview path, tagged `COMPAT(daemonBrowser)`,
+  planned out on 2027-06-01; a window on such a daemon still registers as its browser automation
+  host.
 - **Where an agent's tab opens** (`browser-tools/broker.ts`, `selectHostForNewTab`): a window
-  registered as a host keeps its tabs in its own webview pane with its own sign-ins, and the
-  daemon's tabs are invisible to it. So `browser_new_tab` opens in the window that shows the agent's
-  workspace, or showed it last (`session.ts` keeps the workspace of the agent its heartbeats last
-  focused, so a person on the workspace's browser tab still counts); among several, the installed
-  app's window comes before a development one (`hostKind` "desktop app (development)",
-  `groupon/browser-host-kind.ts`), then the visible one, then the one used last. With no window
-  showing it, the daemon's own browser takes the tab, else the window used last.
+  registered as an automation host (the COMPAT path) keeps its tabs in its own webview pane with its
+  own sign-ins, and the daemon's tabs are invisible to it. So `browser_new_tab` opens in the window
+  that shows the agent's workspace, or showed it last (`session.ts` keeps the workspace of the agent
+  its heartbeats last focused, so a person on the workspace's browser tab still counts); among
+  several, the installed app's window comes before a development one (`hostKind` "desktop app
+  (development)", `groupon/browser-host-kind.ts`), then the visible one, then the one used last.
+  With no window showing it, the daemon's own browser takes the tab, else the window used last.
   `browser_list_tabs` asks every host, the daemon and each window, so the tabs the person opened in
   a window's pane are the agent's too; a host that does not answer hides none of the others' tabs.
   Measured on 2026-11-30: the hand ran the daemon's browser (a local bundle of this branch) under a

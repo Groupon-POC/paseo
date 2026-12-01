@@ -588,6 +588,7 @@ export const ru: TranslationResources = {
         dismissError: "Dismiss",
         queued: "The browser tab opens when the workspace is ready.",
         unavailableReason: "This computer cannot open browser tabs: {{reason}}",
+        opening: "Opening the page…",
       },
       unavailable: {
         title: "Встроенный браузер доступен только в настольном приложении",

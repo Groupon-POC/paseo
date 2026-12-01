@@ -166,6 +166,23 @@ export interface DesktopBrowserBridge {
   ) => Promise<string | null>;
   /** Copy element text and/or an image to the system clipboard from main. */
   copyElement?: (payload: { text?: string; imageDataUrl?: string }) => Promise<boolean>;
+  /**
+   * Groupon Desk: the Chrome DevTools Protocol of a webview this window hosts for the daemon's
+   * browser tabs; its events arrive as the `browser-cdp` event (`DesktopBrowserCdpEvent`).
+   */
+  cdpAttach?: (browserId: string) => Promise<boolean>;
+  cdpSend?: (
+    browserId: string,
+    method: string,
+    params?: Record<string, unknown>,
+  ) => Promise<unknown>;
+  cdpDetach?: (browserId: string) => Promise<boolean>;
+}
+
+export interface DesktopBrowserCdpEvent {
+  browserId: string;
+  method: string;
+  params: Record<string, unknown>;
 }
 
 export interface DesktopInvokeBridge {

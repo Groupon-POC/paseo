@@ -583,6 +583,7 @@ export const zhCN: TranslationResources = {
         dismissError: "Dismiss",
         queued: "The browser tab opens when the workspace is ready.",
         unavailableReason: "This computer cannot open browser tabs: {{reason}}",
+        opening: "Opening the page…",
       },
       unavailable: {
         title: "浏览器仅桌面端可用",

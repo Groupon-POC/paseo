@@ -116,6 +116,7 @@ import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
 import type { SecurityMode } from "@getpaseo/relay/e2ee";
 import type { BrowserToolsBroker } from "./browser-tools/broker.js";
 import type { DaemonBrowserManager } from "../browser/daemon-browser-manager.js";
+import type { WindowBrowserRuntime } from "../browser/window-browser-runtime.js";
 import type { DaemonRuntimeConfig } from "./session/daemon/daemon-session.js";
 import { DirectorySyncService } from "./directory-sync/index.js";
 import { OWNER_PERMISSIONS, type DaemonPermission } from "./authorization/index.js";
@@ -584,6 +585,8 @@ export class VoiceAssistantWebSocketServer {
   private readonly workspaceRegistry: WorkspaceRegistry;
   private readonly workspaceLabelService: WorkspaceLabelService | null;
   private readonly daemonBrowserManager: DaemonBrowserManager | null | undefined;
+  /** Groupon Desk: on a Mac, the owner's window hosts the browser tabs' pages. */
+  private readonly browserPageHostRuntime: WindowBrowserRuntime | null;
   private readonly scheduleService: ScheduleService;
   private readonly checkoutDiffManager: CheckoutDiffManager;
   private readonly github: ForgeService;
@@ -709,6 +712,7 @@ export class VoiceAssistantWebSocketServer {
     orchestrationSkills?: SessionOptions["orchestrationSkills"],
     workspaceLabelService?: WorkspaceLabelService,
     daemonBrowserManager?: DaemonBrowserManager | null,
+    browserPageHostRuntime?: WindowBrowserRuntime | null,
   ) {
     this.logger = logger.child({ module: "websocket-server" });
     this.workspaceSetupRuntime = workspaceSetupRuntime;
@@ -764,6 +768,7 @@ export class VoiceAssistantWebSocketServer {
     this.workspaceRegistry = workspaceRegistry ?? createNoopWorkspaceRegistry();
     this.workspaceLabelService = workspaceLabelService ?? null;
     this.daemonBrowserManager = daemonBrowserManager;
+    this.browserPageHostRuntime = this.watchBrowserPageHost(browserPageHostRuntime);
     const requiredServices = requireWebSocketServices({
       scheduleService,
       checkoutDiffManager,
@@ -1083,6 +1088,25 @@ export class VoiceAssistantWebSocketServer {
   /** Groupon Desk: what the daemon's browser can do, for server_info. */
   private browserCapability(): ServerCapabilities["browser"] {
     return this.daemonBrowserManager?.capabilityState();
+  }
+
+  /** Groupon Desk: a window arriving or leaving changes whether this Mac can open browser tabs. */
+  private watchBrowserPageHost(
+    runtime: WindowBrowserRuntime | null | undefined,
+  ): WindowBrowserRuntime | null {
+    if (!runtime) return null;
+    runtime.onChange(() => this.publishBrowserCapability());
+    return runtime;
+  }
+
+  /** Groupon Desk: the browser capability changed (a page host came or went); every window hears. */
+  public publishBrowserCapability(): void {
+    this.updateServerCapabilities(
+      buildServerCapabilities({
+        readiness: this.speech?.getReadiness() ?? null,
+        browser: this.browserCapability(),
+      }),
+    );
   }
 
   public updateServerCapabilities(capabilities: ServerCapabilities | null | undefined): void {
@@ -1690,6 +1714,7 @@ export class VoiceAssistantWebSocketServer {
       workspaceRegistry: this.workspaceRegistry,
       workspaceLabelService: this.workspaceLabelService ?? undefined,
       daemonBrowserManager: this.daemonBrowserManager,
+      browserPageHostRuntime: this.browserPageHostRuntime,
       directorySync: this.directorySync,
       scheduleService: this.scheduleService,
       checkoutDiffManager: this.checkoutDiffManager,
@@ -2044,6 +2069,7 @@ export class VoiceAssistantWebSocketServer {
         // COMPAT(workspaceLabels): added in v0.5.0, remove after 2027-08-14.
         ...(this.workspaceLabelService ? { workspaceLabels: true } : {}),
         ...(this.daemonBrowserManager ? { daemonBrowser: true } : {}),
+        ...(this.browserPageHostRuntime ? { browserPageHost: true } : {}),
         // COMPAT(workspaceSetupRun): added in v0.7.3, remove gate after 2027-09-02.
         workspaceSetupRun: true,
         workspaceSetupObservation: true,

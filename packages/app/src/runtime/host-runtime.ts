@@ -73,6 +73,7 @@ import {
   mountServerDataPushRouter,
 } from "@/data/push-router";
 import { mountBrowserAutomationDaemonClientHandler } from "@/desktop/browser/automation/handler";
+import { canHostBrowserPages, mountBrowserPageHost } from "@/desktop/browser/host/page-host";
 import { mountBrowserHostOnThisMac } from "@/groupon/browser-host-placement";
 import { schedulesQueryBaseKey } from "@/schedules/aggregated-schedules";
 import { dispatchComposerAgentMessage, sendQueuedComposerMessageNow } from "@/composer/actions";
@@ -701,10 +702,29 @@ function createDefaultDeps(
         queryClient,
         serverId: host.serverId,
       });
-      // A daemon that hosts browser tabs is their automation host itself.
+      // A daemon that hosts browser tabs is their automation host itself. On this Mac the owner's
+      // window hosts the tabs' pages as its webviews (`browser.page_host.*`): the person here sees
+      // the page, every other window the daemon's stream of it.
+      const serverInfo = client.getLastServerInfoMessage();
+      const daemonHostsBrowser = serverInfo?.features?.daemonBrowser === true;
+      const daemonTakesPages =
+        daemonHostsBrowser &&
+        serverInfo?.features?.browserPageHost === true &&
+        (serverInfo?.permissions ?? []).includes("daemon.manage") &&
+        canHostBrowserPages();
+      if (daemonTakesPages) {
+        const unmountPageHost = mountBrowserHostOnThisMac({
+          serverId: host.serverId,
+          mount: () => mountBrowserPageHost(client, { serverId: host.serverId }),
+          onError: (error) =>
+            console.warn("[browser-page-host] could not read this Mac's daemons", error),
+        });
+        return () => {
+          unmountPageHost();
+          unmountServerData();
+        };
+      }
       // COMPAT(daemonBrowser): remove the Electron webview path after 2027-06-01 once every hand hosts browser tabs.
-      const daemonHostsBrowser =
-        client.getLastServerInfoMessage()?.features?.daemonBrowser === true;
       if (!browserAutomationCapabilities || daemonHostsBrowser) {
         return unmountServerData;
       }

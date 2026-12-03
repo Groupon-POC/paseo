@@ -1,3 +1,4 @@
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): an attached guest is registered once Electron can name its WebContents id, which can come a moment after `did-attach`.
 import {
   getDesktopHost,
   type DesktopAttachedBrowserRegistration,
@@ -53,24 +54,90 @@ function getBrowserBridge(override?: BrowserWebviewProfileHost): BrowserWebviewP
   return browser;
 }
 
+/** How long an attached guest may take to tell its WebContents id before its registration gives up. */
+const ATTACHED_REGISTRATION_TIMEOUT_MS = 20_000;
+/** How often a webview is asked again for its WebContents id while Electron has not set it yet. */
+const WEB_CONTENTS_ID_POLL_MS = 25;
+
+/** The webview's guest WebContents id, or null while Electron cannot tell it yet. */
+export function readBrowserWebContentsId(webview: HTMLElement): number | null {
+  const read = (webview as Partial<BrowserWebviewElement>).getWebContentsId;
+  if (typeof read !== "function") {
+    return null;
+  }
+  try {
+    return read.call(webview);
+  } catch {
+    // Electron throws until its own guest-creation reply has landed.
+    return null;
+  }
+}
+
+/**
+ * Resolves with the webview's guest WebContents id once Electron can tell it, or fails after the
+ * timeout. Electron can fire `did-attach` before `getWebContentsId()` answers (its guest-creation
+ * reply lands a moment later), so the id is asked again on `did-attach`, `dom-ready` and a short tick.
+ */
+export function waitForBrowserWebContentsId(
+  webview: HTMLElement,
+  timeoutMs: number,
+): Promise<number> {
+  const ready = readBrowserWebContentsId(webview);
+  if (ready !== null) {
+    return Promise.resolve(ready);
+  }
+  return new Promise<number>((resolve, reject) => {
+    let poll: ReturnType<typeof setInterval> | null = null;
+    let timeout: ReturnType<typeof setTimeout> | null = null;
+    const check = () => {
+      const webContentsId = readBrowserWebContentsId(webview);
+      if (webContentsId === null) {
+        return;
+      }
+      stop();
+      resolve(webContentsId);
+    };
+    const stop = () => {
+      if (poll) clearInterval(poll);
+      if (timeout) clearTimeout(timeout);
+      webview.removeEventListener("did-attach", check);
+      webview.removeEventListener("dom-ready", check);
+    };
+    webview.addEventListener("did-attach", check);
+    webview.addEventListener("dom-ready", check);
+    poll = setInterval(check, WEB_CONTENTS_ID_POLL_MS);
+    timeout = setTimeout(() => {
+      stop();
+      reject(new Error(`The browser tab's webview did not attach within ${timeoutMs} ms`));
+    }, timeoutMs);
+  });
+}
+
 function registerBrowserWhenAttached(
   webview: BrowserWebviewElement,
   identity: BrowserWebviewIdentity,
   browser: BrowserWebviewProfileHost,
 ): void {
+  const register = (webContentsId: number) =>
+    browser.registerAttachedBrowser({
+      browserId: identity.browserId,
+      workspaceId: identity.workspaceId,
+      webContentsId,
+    });
+  const reportFailure = (error: unknown) => {
+    console.error("[browser-webview] attached registration failed", error);
+  };
   // Reparenting a webview can replace its guest WebContents without replacing
   // this DOM element, so every attachment needs a fresh main-process registration.
   webview.addEventListener("did-attach", () => {
-    const webContentsId = webview.getWebContentsId();
-    void browser
-      .registerAttachedBrowser({
-        browserId: identity.browserId,
-        workspaceId: identity.workspaceId,
-        webContentsId,
-      })
-      .catch((error) => {
-        console.error("[browser-webview] attached registration failed", error);
-      });
+    const webContentsId = readBrowserWebContentsId(webview);
+    if (webContentsId !== null) {
+      void register(webContentsId).catch(reportFailure);
+      return;
+    }
+    void waitForBrowserWebContentsId(webview, ATTACHED_REGISTRATION_TIMEOUT_MS)
+      .then(register)
+      .catch(reportFailure);
   });
 }
 

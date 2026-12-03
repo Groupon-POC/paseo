@@ -250,6 +250,38 @@ describe("resident browser webviews", () => {
     ]);
   });
 
+  it("registers a guest whose id Electron tells only after did-attach, without throwing", async () => {
+    const webview = ensureTestBrowser({
+      browserId: "browser-late-id",
+      workspaceId: "workspace-late-id",
+      url: "https://example.com/late",
+    });
+    if (!webview) {
+      throw new Error("Expected a resident webview");
+    }
+    let webContentsId: number | null = null;
+    Object.assign(webview, {
+      getWebContentsId: () => {
+        if (webContentsId === null) {
+          throw new Error(
+            "The WebView must be attached to the DOM and the dom-ready event emitted before this method can be called.",
+          );
+        }
+        return webContentsId;
+      },
+    });
+
+    expect(() => webview.dispatchEvent(new Event("did-attach"))).not.toThrow();
+    expect(attachedBrowsers).toEqual([]);
+    webContentsId = 303;
+
+    await expect
+      .poll(() => attachedBrowsers)
+      .toEqual([
+        { browserId: "browser-late-id", workspaceId: "workspace-late-id", webContentsId: 303 },
+      ]);
+  });
+
   it("normalizes an existing resident host back to permanent parking", () => {
     const staleHost = document.createElement("div");
     staleHost.id = RESIDENT_HOST_ID;

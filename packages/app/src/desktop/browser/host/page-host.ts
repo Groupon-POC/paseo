@@ -11,6 +11,7 @@ import {
   ensureResidentBrowserWebview,
   rememberBrowserWebviewSize,
   removeResidentBrowserWebview,
+  waitForBrowserWebContentsId,
 } from "@/desktop/browser/resident-webviews";
 import { browserHostKind } from "@/groupon/browser-host-kind";
 
@@ -50,19 +51,27 @@ const pagesByBrowserId = new Map<string, HostedPageState>();
 const pagesById = new Map<string, HostedPageState>();
 const changeListeners = new Set<() => void>();
 
-type CdpBridge = Required<Pick<DesktopBrowserBridge, "cdpAttach" | "cdpSend" | "cdpDetach">>;
+type CdpBridge = Required<
+  Pick<DesktopBrowserBridge, "registerAttachedBrowser" | "cdpAttach" | "cdpSend" | "cdpDetach">
+>;
 
 function cdpBridgeOf(host: DesktopHostBridge | null): CdpBridge | null {
   const browser = host?.browser;
   if (
     !browser ||
+    typeof browser.registerAttachedBrowser !== "function" ||
     typeof browser.cdpAttach !== "function" ||
     typeof browser.cdpSend !== "function" ||
     typeof browser.cdpDetach !== "function"
   ) {
     return null;
   }
-  return { cdpAttach: browser.cdpAttach, cdpSend: browser.cdpSend, cdpDetach: browser.cdpDetach };
+  return {
+    registerAttachedBrowser: browser.registerAttachedBrowser,
+    cdpAttach: browser.cdpAttach,
+    cdpSend: browser.cdpSend,
+    cdpDetach: browser.cdpDetach,
+  };
 }
 
 /** Whether this runtime can host pages for the daemon: an Electron window with the protocol bridge. */
@@ -164,34 +173,6 @@ function after<T>(ms: number, value: T): Awaited<T> {
       if (timer) clearTimeout(timer);
     },
   };
-}
-
-async function race<T>(...waits: Awaited<T>[]): Promise<T> {
-  try {
-    return await Promise.race(waits.map((wait) => wait.promise));
-  } finally {
-    for (const wait of waits) wait.dispose();
-  }
-}
-
-/** Resolves once the webview attached its guest (its `did-attach`), or fails after the timeout. */
-async function waitForAttach(webview: HTMLElement, timeoutMs: number): Promise<void> {
-  const attached = webview as unknown as { getWebContentsId?: () => number };
-  if (typeof attached.getWebContentsId === "function") {
-    try {
-      attached.getWebContentsId();
-      return;
-    } catch {
-      // Not attached yet: wait for the event below.
-    }
-  }
-  const outcome = await race(
-    eventOnce(webview, "did-attach", "attached" as const),
-    after(timeoutMs, "timeout" as const),
-  );
-  if (outcome === "timeout") {
-    throw new Error(`The browser tab's webview did not attach within ${timeoutMs} ms`);
-  }
 }
 
 /** Back, forward and reload: the page is settled when it stops loading, or never started to. */
@@ -323,7 +304,15 @@ async function openPage(
   webview.addEventListener("console-message", onConsole);
   notifyChange();
   try {
-    await waitForAttach(webview, context.attachTimeoutMs);
+    const webContentsId = await waitForBrowserWebContentsId(webview, context.attachTimeoutMs);
+    // The main process finds the guest by its registration alone. The webview's own `did-attach`
+    // registration may still be on its way, so the page host registers the guest itself and waits
+    // for the answer: opening the protocol first fails with "not registered in this window".
+    await context.bridge.registerAttachedBrowser({
+      browserId: command.browserId,
+      workspaceId: command.workspaceId,
+      webContentsId,
+    });
     await context.bridge.cdpAttach(command.browserId);
   } catch (error) {
     state.dispose();

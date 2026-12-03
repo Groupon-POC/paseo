@@ -119,9 +119,19 @@ function createBridge() {
   const calls: Array<{ method: string; params?: Record<string, unknown> }> = [];
   const attached: string[] = [];
   const detached: string[] = [];
+  const registered: Array<{ browserId: string; workspaceId: string; webContentsId: number }> = [];
+  /** Registrations and protocol attaches in the order the main process hears them. */
+  const order: string[] = [];
   const bridge = {
+    registerAttachedBrowser: vi.fn(
+      async (input: { browserId: string; workspaceId: string; webContentsId: number }) => {
+        registered.push(input);
+        order.push(`register:${input.browserId}`);
+      },
+    ),
     cdpAttach: vi.fn(async (browserId: string) => {
       attached.push(browserId);
+      order.push(`attach:${browserId}`);
       return true;
     }),
     cdpSend: vi.fn(async (_browserId: string, method: string, params?: Record<string, unknown>) => {
@@ -133,12 +143,12 @@ function createBridge() {
       return true;
     }),
   };
-  return { bridge, calls, attached, detached };
+  return { bridge, calls, attached, detached, registered, order };
 }
 
 function createContext(options: { attachTimeoutMs?: number; webview?: FakeWebview } = {}) {
   const client = new FakeClient();
-  const { bridge, calls, attached, detached } = createBridge();
+  const { bridge, calls, attached, detached, registered, order } = createBridge();
   const webview = options.webview ?? new FakeWebview();
   const created: Array<{ browserId: string; workspaceId: string }> = [];
   const context = {
@@ -150,7 +160,7 @@ function createContext(options: { attachTimeoutMs?: number; webview?: FakeWebvie
       return webview as unknown as HostedWebviewElement;
     },
   };
-  return { context, client, webview, calls, attached, detached, created };
+  return { context, client, webview, calls, attached, detached, registered, order, created };
 }
 
 function request(pageId: string, command: BrowserPageCommand, requestId = `req-${command.kind}`) {
@@ -202,6 +212,64 @@ describe("handleBrowserPageCommand", () => {
       viewport: { mode: "responsive" },
     });
     expect(changes).toHaveBeenCalled();
+  });
+
+  test("open registers the guest with the main process before it opens the guest's protocol", async () => {
+    const harness = createContext();
+    await openPage(harness);
+
+    expect(harness.registered).toEqual([
+      { browserId: "tab-1", workspaceId: "ws", webContentsId: 7 },
+    ]);
+    expect(harness.order).toEqual(["register:tab-1", "attach:tab-1"]);
+  });
+
+  test("a guest whose id Electron tells only after did-attach is still registered, then attached", async () => {
+    const harness = createContext();
+    const opening = handleBrowserPageCommand(
+      harness.context,
+      request("page-1", {
+        kind: "open",
+        browserId: "tab-1",
+        workspaceId: "ws",
+        viewport: { mode: "responsive" },
+      }),
+    );
+    await Promise.resolve();
+    // Electron 44 at times fires did-attach while getWebContentsId() still throws.
+    harness.webview.dispatch("did-attach");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(harness.order).toEqual([]);
+    harness.webview.attached = true;
+    await opening;
+
+    expect(harness.client.responses).toEqual([{ requestId: "req-open", pageId: "page-1" }]);
+    expect(harness.order).toEqual(["register:tab-1", "attach:tab-1"]);
+    expect(getHostedBrowserPage("tab-1")).not.toBeNull();
+  });
+
+  test("a registration the main process refuses fails the open and leaves nothing behind", async () => {
+    const harness = createContext();
+    harness.context.bridge.registerAttachedBrowser.mockRejectedValueOnce(
+      new Error("Attached browser registration was rejected"),
+    );
+    harness.webview.attached = true;
+    await handleBrowserPageCommand(
+      harness.context,
+      request("page-1", {
+        kind: "open",
+        browserId: "tab-1",
+        workspaceId: "ws",
+        viewport: { mode: "responsive" },
+      }),
+    );
+
+    expect(harness.client.responses[0]).toMatchObject({
+      requestId: "req-open",
+      error: "Attached browser registration was rejected",
+    });
+    expect(harness.attached).toEqual([]);
+    expect(getHostedBrowserPage("tab-1")).toBeNull();
   });
 
   test("a webview that never attaches fails the open and leaves nothing behind", async () => {

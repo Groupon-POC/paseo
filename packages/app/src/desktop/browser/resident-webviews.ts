@@ -60,8 +60,20 @@ function registerBrowserWhenAttached(
 ): void {
   // Reparenting a webview can replace its guest WebContents without replacing
   // this DOM element, so every attachment needs a fresh main-process registration.
-  webview.addEventListener("did-attach", () => {
-    const webContentsId = webview.getWebContentsId();
+  // Electron can dispatch `did-attach` before it hands the element its guest's id
+  // (getWebContentsId throws then), so `dom-ready` registers a guest that was missed.
+  let registeredWebContentsId: number | null = null;
+  const register = () => {
+    let webContentsId: number;
+    try {
+      webContentsId = webview.getWebContentsId();
+    } catch {
+      return;
+    }
+    if (webContentsId === registeredWebContentsId) {
+      return;
+    }
+    registeredWebContentsId = webContentsId;
     void browser
       .registerAttachedBrowser({
         browserId: identity.browserId,
@@ -69,9 +81,14 @@ function registerBrowserWhenAttached(
         webContentsId,
       })
       .catch((error) => {
+        if (registeredWebContentsId === webContentsId) {
+          registeredWebContentsId = null;
+        }
         console.error("[browser-webview] attached registration failed", error);
       });
-  });
+  };
+  webview.addEventListener("did-attach", register);
+  webview.addEventListener("dom-ready", register);
 }
 
 function trimNonEmpty(value: string | null | undefined): string | null {

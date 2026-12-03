@@ -1410,9 +1410,11 @@ other windows see a stream of it:
   host (`desktop/browser/host/page-host.ts`) is mounted by `runtime/host-runtime.ts` for the daemon
   on this Mac alone (`groupon/browser-host-placement.ts`), in an Electron window of the owner, when
   the daemon says `features.browserPageHost`: it makes each page as a resident webview
-  (`resident-webviews.ts`, the profile `persist:paseo-browser`), opens the page's protocol through
-  the main process (`packages/desktop/src/features/browser-cdp/ipc.ts`: attach, send, detach, the
-  events as `browser-cdp`) and answers the daemon's commands. A daemon without
+  (`resident-webviews.ts`, the profile `persist:paseo-browser`), waits until the webview knows its
+  guest's id (Electron can dispatch `did-attach` before it does), registers that guest with the main
+  process and awaits the answer, only then opens the page's protocol through the main process
+  (`packages/desktop/src/features/browser-cdp/ipc.ts`: attach, send, detach, the events as
+  `browser-cdp`), and answers the daemon's commands. A daemon without
   `features.daemonBrowser` keeps the old Electron webview path, tagged `COMPAT(daemonBrowser)`,
   planned out on 2027-06-01; a window on such a daemon still registers as its browser automation
   host.

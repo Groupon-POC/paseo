@@ -250,6 +250,46 @@ describe("resident browser webviews", () => {
     ]);
   });
 
+  it("registers a guest whose id came after did-attach on dom-ready, once", () => {
+    const webview = ensureTestBrowser({
+      browserId: "browser-late-id",
+      workspaceId: "workspace-late-id",
+      url: "https://example.com/late",
+    });
+    if (!webview) {
+      throw new Error("Expected a resident webview");
+    }
+    // Electron dispatched did-attach before the element knew its guest (log of 2026-12-03 21:19:55).
+    Object.assign(webview, {
+      getWebContentsId: () => {
+        throw new Error(
+          "The WebView must be attached to the DOM and the dom-ready event emitted before this method can be called.",
+        );
+      },
+    });
+    const uncaught: string[] = [];
+    const onError = (event: ErrorEvent) => {
+      uncaught.push(event.message);
+      event.preventDefault();
+    };
+    window.addEventListener("error", onError);
+    try {
+      webview.dispatchEvent(new Event("did-attach"));
+    } finally {
+      window.removeEventListener("error", onError);
+    }
+    expect(uncaught).toEqual([]);
+    expect(attachedBrowsers).toEqual([]);
+
+    Object.assign(webview, { getWebContentsId: () => 303 });
+    webview.dispatchEvent(new Event("dom-ready"));
+    webview.dispatchEvent(new Event("dom-ready"));
+
+    expect(attachedBrowsers).toEqual([
+      { browserId: "browser-late-id", workspaceId: "workspace-late-id", webContentsId: 303 },
+    ]);
+  });
+
   it("normalizes an existing resident host back to permanent parking", () => {
     const staleHost = document.createElement("div");
     staleHost.id = RESIDENT_HOST_ID;

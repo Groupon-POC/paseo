@@ -271,7 +271,19 @@ describe("resident browser webviews", () => {
       },
     });
 
-    expect(() => webview.dispatchEvent(new Event("did-attach"))).not.toThrow();
+    // A listener's throw never leaves dispatchEvent; it surfaces as the window's uncaught error.
+    const uncaught: string[] = [];
+    const onError = (event: ErrorEvent) => {
+      uncaught.push(event.message);
+      event.preventDefault();
+    };
+    window.addEventListener("error", onError);
+    try {
+      webview.dispatchEvent(new Event("did-attach"));
+    } finally {
+      window.removeEventListener("error", onError);
+    }
+    expect(uncaught).toEqual([]);
     expect(attachedBrowsers).toEqual([]);
     webContentsId = 303;
 

@@ -119,8 +119,16 @@ function createBridge() {
   const calls: Array<{ method: string; params?: Record<string, unknown> }> = [];
   const attached: string[] = [];
   const detached: string[] = [];
+  /** The main process's view: what was registered and attached, in order. */
+  const mainProcess: string[] = [];
   const bridge = {
+    registerAttachedBrowser: vi.fn(
+      async (input: { browserId: string; workspaceId: string; webContentsId: number }) => {
+        mainProcess.push(`register ${input.browserId} ${input.workspaceId} ${input.webContentsId}`);
+      },
+    ),
     cdpAttach: vi.fn(async (browserId: string) => {
+      mainProcess.push(`attach ${browserId}`);
       attached.push(browserId);
       return true;
     }),
@@ -133,12 +141,12 @@ function createBridge() {
       return true;
     }),
   };
-  return { bridge, calls, attached, detached };
+  return { bridge, calls, attached, detached, mainProcess };
 }
 
 function createContext(options: { attachTimeoutMs?: number; webview?: FakeWebview } = {}) {
   const client = new FakeClient();
-  const { bridge, calls, attached, detached } = createBridge();
+  const { bridge, calls, attached, detached, mainProcess } = createBridge();
   const webview = options.webview ?? new FakeWebview();
   const created: Array<{ browserId: string; workspaceId: string }> = [];
   const context = {
@@ -150,7 +158,7 @@ function createContext(options: { attachTimeoutMs?: number; webview?: FakeWebvie
       return webview as unknown as HostedWebviewElement;
     },
   };
-  return { context, client, webview, calls, attached, detached, created };
+  return { context, client, webview, calls, attached, detached, created, mainProcess };
 }
 
 function request(pageId: string, command: BrowserPageCommand, requestId = `req-${command.kind}`) {
@@ -190,7 +198,7 @@ describe("handleBrowserPageCommand", () => {
     await openPage(harness);
 
     expect(harness.created).toEqual([{ browserId: "tab-1", workspaceId: "ws" }]);
-    expect(harness.attached).toEqual(["tab-1"]);
+    expect(harness.mainProcess).toEqual(["register tab-1 ws 7", "attach tab-1"]);
     expect(harness.client.responses).toEqual([{ requestId: "req-open", pageId: "page-1" }]);
     expect(harness.client.eventsOfKind("resized")).toEqual([
       { kind: "resized", width: 800, height: 600, deviceScaleFactor: 1 },
@@ -221,6 +229,43 @@ describe("handleBrowserPageCommand", () => {
     });
     expect(getHostedBrowserPage("tab-1")).toBeNull();
     expect(harness.attached).toEqual([]);
+  });
+
+  test("did-attach before the webview knows its guest: the page waits for the id, registers it, then attaches", async () => {
+    // Electron's order on 2026-12-03: did-attach, then the guest's id; the protocol attach used to
+    // run first and the main process answered "Browser tab ... is not registered in this window".
+    const harness = createContext();
+    const opening = handleBrowserPageCommand(
+      harness.context,
+      request("page-1", {
+        kind: "open",
+        browserId: "tab-1",
+        workspaceId: "ws",
+        viewport: { mode: "responsive" },
+      }),
+    );
+    await Promise.resolve();
+    harness.webview.dispatch("did-attach");
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(harness.mainProcess).toEqual([]);
+    harness.webview.attached = true;
+    await opening;
+    expect(harness.mainProcess).toEqual(["register tab-1 ws 7", "attach tab-1"]);
+    expect(harness.client.responses).toEqual([{ requestId: "req-open", pageId: "page-1" }]);
+  });
+
+  test("a refused registration fails the open with the main process's reason, before any attach", async () => {
+    const harness = createContext();
+    harness.context.bridge.registerAttachedBrowser.mockRejectedValueOnce(
+      new Error("Attached browser registration was rejected"),
+    );
+    await openPage(harness);
+    expect(harness.client.responses[0]).toMatchObject({
+      requestId: "req-open",
+      error: "Attached browser registration was rejected",
+    });
+    expect(harness.attached).toEqual([]);
+    expect(getHostedBrowserPage("tab-1")).toBeNull();
   });
 
   test("the page's doings reach the daemon as events", async () => {

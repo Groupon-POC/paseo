@@ -1417,7 +1417,11 @@ other windows see a stream of it:
   webview's `getWebContentsId()` answers, so the guest's id is asked again until it does; before
   this, the webview's own registration threw, the main process never learned the guest and the
   tab failed with "Browser tab … is not registered in this window" (the owner's window,
-  2026-12-03 21:18 CET). A daemon without
+  2026-12-03 21:18 CET). The other order happens too: the id answers before the guest's
+  `did-attach`, and only at that `did-attach` does Electron's main process start loading the
+  webview's `src`. So `open` answers once the webview holds its first document (a URL, no load
+  in progress); answering earlier let the `src` load overtake the daemon's first `goto`, and the
+  tab stayed on about:blank (the owner's window, 2026-12-04). A daemon without
   `features.daemonBrowser` keeps the old Electron webview path, tagged `COMPAT(daemonBrowser)`,
   planned out on 2027-06-01; a window on such a daemon still registers as its browser automation
   host.

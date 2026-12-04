@@ -46,6 +46,8 @@ export const PAGE_ATTACH_TIMEOUT_MS = 20_000;
 const NAVIGATION_SETTLE_TIMEOUT_MS = 30_000;
 /** A navigation that has not started this long after the call is taken as not happening. */
 const NAVIGATION_START_GRACE_MS = 400;
+/** How often an opening page looks again whether its webview's first document has loaded. */
+const FIRST_DOCUMENT_POLL_MS = 25;
 
 const pagesByBrowserId = new Map<string, HostedPageState>();
 const pagesById = new Map<string, HostedPageState>();
@@ -173,6 +175,48 @@ function after<T>(ms: number, value: T): Awaited<T> {
       if (timer) clearTimeout(timer);
     },
   };
+}
+
+/** Whether the webview holds its first document: a URL, and no load in progress. */
+function hasFirstDocument(webview: HostedWebviewElement): boolean {
+  try {
+    return (webview.getURL?.() ?? "") !== "" && webview.isLoading?.() !== true;
+  } catch {
+    // Electron throws until the element knows its guest.
+    return false;
+  }
+}
+
+/**
+ * Resolves once the webview holds its first document (its `src`), or fails after the timeout.
+ * Electron's main process starts that load only at the guest's `did-attach`, which can come after
+ * the element learned its guest's id; a `goto` sent before it is overtaken by the `src` load, and
+ * the tab stays on about:blank. A webview without `getURL` counts as loaded.
+ */
+async function waitForFirstDocument(
+  webview: HostedWebviewElement,
+  timeoutMs: number,
+): Promise<void> {
+  if (typeof webview.getURL !== "function") return;
+  const deadline = Date.now() + timeoutMs;
+  while (!hasFirstDocument(webview)) {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) {
+      throw new Error(
+        `The browser tab's webview did not load its first page within ${timeoutMs} ms`,
+      );
+    }
+    const waits = [
+      eventOnce(webview, "did-attach", undefined),
+      eventOnce(webview, "did-stop-loading", undefined),
+      after(Math.min(FIRST_DOCUMENT_POLL_MS, remainingMs), undefined),
+    ];
+    try {
+      await Promise.race(waits.map((wait) => wait.promise));
+    } finally {
+      for (const wait of waits) wait.dispose();
+    }
+  }
 }
 
 /** Back, forward and reload: the page is settled when it stops loading, or never started to. */
@@ -314,6 +358,9 @@ async function openPage(
       webContentsId,
     });
     await context.bridge.cdpAttach(command.browserId);
+    // The daemon navigates the page to the tab's URL once `open` answers; answering before the
+    // `src` load would let that load overtake the navigation.
+    await waitForFirstDocument(webview, context.attachTimeoutMs);
   } catch (error) {
     state.dispose();
     throw error;

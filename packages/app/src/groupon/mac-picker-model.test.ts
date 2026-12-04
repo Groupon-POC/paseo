@@ -68,6 +68,21 @@ const online =
     ids.includes(serverId);
 
 describe("macPickerOptions", () => {
+  it("keeps a slow connected Mac choosable, captioned slow to answer", () => {
+    const options = macPickerOptions(
+      [added("remote"), added("laptop", { direct: "127.0.0.1:6770" })],
+      online("srv_remote", "srv_laptop"),
+      [],
+      false,
+      new Set(),
+      new Set(["srv_remote"]),
+    );
+    expect(options.map((option) => [option.id, option.selectable, option.note])).toEqual([
+      ["laptop", true, null],
+      ["remote", true, GROUPON_MAC_PICKER.slow],
+    ]);
+  });
+
   it("lists this Mac first, chosen by its host, then the other connected Macs", () => {
     const options = macPickerOptions(
       [

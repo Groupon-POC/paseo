@@ -469,6 +469,12 @@ describe("macRepositoryNote", () => {
     expect(macRepositoryNote(air!, infra)).toBe(GROUPON_REPOSITORY_PICKER.missingCloneable);
   });
 
+  it("adds the slow caption after where a choosable Mac holds the repository", () => {
+    expect(macRepositoryNote({ ...mini!, note: GROUPON_MAC_PICKER.slow }, infra)).toBe(
+      `${GROUPON_REPOSITORY_PICKER.holds("~/Documents/GitHub/infra-development")} · ${GROUPON_MAC_PICKER.slow}`,
+    );
+  });
+
   it("keeps the hand's reason on a Mac that cannot be chosen", () => {
     expect(macRepositoryNote(studio!, infra)).toBe(GROUPON_MAC_PICKER.noHand);
   });

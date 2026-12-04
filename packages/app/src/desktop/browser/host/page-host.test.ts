@@ -96,6 +96,24 @@ class FakeWebview {
   }
 }
 
+/**
+ * A webview with Electron's own order: the element can tell its guest's id before the guest's
+ * `did-attach`, and only at that `did-attach` does the main process start loading the `src`.
+ */
+class SrcLoadingWebview extends FakeWebview {
+  public url = "";
+  public loading = false;
+
+  public getURL(): string {
+    if (!this.attached) throw new Error("not attached");
+    return this.url;
+  }
+
+  public isLoading(): boolean {
+    return this.loading;
+  }
+}
+
 class FakeClient {
   public readonly responses: BrowserPageCommandResponse["payload"][] = [];
   public readonly events: Array<{ pageId: string; event: BrowserPageEvent }> = [];
@@ -269,6 +287,62 @@ describe("handleBrowserPageCommand", () => {
       error: "Attached browser registration was rejected",
     });
     expect(harness.attached).toEqual([]);
+    expect(getHostedBrowserPage("tab-1")).toBeNull();
+  });
+
+  test("open answers only once the webview's src has loaded, so the daemon's goto is not overtaken by it", async () => {
+    // The owner's window, 2026-12-04: a tab created at https://example.com/ stayed on about:blank
+    // and could not go back; the id came before the guest's did-attach, `open` answered at once,
+    // and the src load the main process starts at did-attach replaced the daemon's goto.
+    const webview = new SrcLoadingWebview();
+    webview.attached = true;
+    const harness = createContext({ webview });
+    const opening = handleBrowserPageCommand(
+      harness.context,
+      request("page-1", {
+        kind: "open",
+        browserId: "tab-1",
+        workspaceId: "ws",
+        viewport: { mode: "responsive" },
+      }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(harness.order).toEqual(["register:tab-1", "attach:tab-1"]);
+    expect(harness.client.responses).toEqual([]);
+
+    // The guest's did-attach: the main process starts loading the webview's src.
+    webview.url = "about:blank";
+    webview.loading = true;
+    webview.dispatch("did-attach");
+    webview.dispatch("did-start-loading");
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(harness.client.responses).toEqual([]);
+
+    webview.loading = false;
+    webview.dispatch("did-stop-loading");
+    await opening;
+    expect(harness.client.responses).toEqual([{ requestId: "req-open", pageId: "page-1" }]);
+  });
+
+  test("a webview whose src never loads fails the open and leaves nothing behind", async () => {
+    const webview = new SrcLoadingWebview();
+    webview.attached = true;
+    const harness = createContext({ attachTimeoutMs: 20, webview });
+    await handleBrowserPageCommand(
+      harness.context,
+      request("page-1", {
+        kind: "open",
+        browserId: "tab-1",
+        workspaceId: "ws",
+        viewport: { mode: "responsive" },
+      }),
+    );
+
+    expect(harness.client.responses[0]).toMatchObject({
+      requestId: "req-open",
+      error: expect.stringContaining("did not load its first page within 20 ms"),
+    });
+    expect(harness.detached).toEqual(["tab-1"]);
     expect(getHostedBrowserPage("tab-1")).toBeNull();
   });
 

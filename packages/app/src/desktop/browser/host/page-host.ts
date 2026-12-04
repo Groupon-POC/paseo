@@ -11,6 +11,7 @@ import {
   ensureResidentBrowserWebview,
   rememberBrowserWebviewSize,
   removeResidentBrowserWebview,
+  waitForBrowserWebContentsId,
 } from "@/desktop/browser/resident-webviews";
 import { browserHostKind } from "@/groupon/browser-host-kind";
 
@@ -41,8 +42,6 @@ interface HostedPageState extends HostedBrowserPage {
 
 /** A webview may take this long to attach and register with the main process on a busy Mac. */
 export const PAGE_ATTACH_TIMEOUT_MS = 20_000;
-/** How often the page reads its guest's id again while Electron has not handed it to the element. */
-const GUEST_ID_POLL_MS = 25;
 /** Back, forward and reload wait this long for the page to settle before answering anyway. */
 const NAVIGATION_SETTLE_TIMEOUT_MS = 30_000;
 /** A navigation that has not started this long after the call is taken as not happening. */
@@ -176,46 +175,6 @@ function after<T>(ms: number, value: T): Awaited<T> {
   };
 }
 
-async function race<T>(...waits: Awaited<T>[]): Promise<T> {
-  try {
-    return await Promise.race(waits.map((wait) => wait.promise));
-  } finally {
-    for (const wait of waits) wait.dispose();
-  }
-}
-
-/** The id of the webview's guest WebContents, or null while the element does not know it. */
-function readGuestId(webview: HTMLElement): number | null {
-  const element = webview as unknown as { getWebContentsId?: () => number };
-  if (typeof element.getWebContentsId !== "function") return null;
-  try {
-    return element.getWebContentsId();
-  } catch {
-    return null;
-  }
-}
-
-/**
- * The id of the webview's guest, once the element knows it, or fails after the timeout. Electron
- * can dispatch `did-attach` before it hands the element its guest's id (reading the id then throws),
- * so the id is read again on every `did-attach` and every few milliseconds.
- */
-async function waitForGuestId(webview: HTMLElement, timeoutMs: number): Promise<number> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const guestId = readGuestId(webview);
-    if (guestId !== null) return guestId;
-    const remainingMs = deadline - Date.now();
-    if (remainingMs <= 0) {
-      throw new Error(`The browser tab's webview did not attach within ${timeoutMs} ms`);
-    }
-    await race(
-      eventOnce(webview, "did-attach", "attached" as const),
-      after(Math.min(GUEST_ID_POLL_MS, remainingMs), "poll" as const),
-    );
-  }
-}
-
 /** Back, forward and reload: the page is settled when it stops loading, or never started to. */
 async function awaitNavigationSettled(webview: HTMLElement): Promise<void> {
   const stopped = eventOnce(webview, "did-stop-loading", "stopped" as const);
@@ -345,10 +304,10 @@ async function openPage(
   webview.addEventListener("console-message", onConsole);
   notifyChange();
   try {
-    const webContentsId = await waitForGuestId(webview, context.attachTimeoutMs);
-    // The main process finds the guest by its registration. The resident webview registers itself on
-    // its own `did-attach`, but that listener can run before the id exists, so the page registers its
-    // guest here and opens the protocol only once the main process answered.
+    const webContentsId = await waitForBrowserWebContentsId(webview, context.attachTimeoutMs);
+    // The main process finds the guest by its registration alone. The webview's own `did-attach`
+    // registration may still be on its way, so the page host registers the guest itself and waits
+    // for the answer: opening the protocol first fails with "not registered in this window".
     await context.bridge.registerAttachedBrowser({
       browserId: command.browserId,
       workspaceId: command.workspaceId,

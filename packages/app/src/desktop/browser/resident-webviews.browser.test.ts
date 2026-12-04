@@ -250,7 +250,7 @@ describe("resident browser webviews", () => {
     ]);
   });
 
-  it("registers a guest whose id came after did-attach on dom-ready, once", () => {
+  it("registers a guest whose id Electron tells only after did-attach, without throwing", async () => {
     const webview = ensureTestBrowser({
       browserId: "browser-late-id",
       workspaceId: "workspace-late-id",
@@ -259,14 +259,19 @@ describe("resident browser webviews", () => {
     if (!webview) {
       throw new Error("Expected a resident webview");
     }
-    // Electron dispatched did-attach before the element knew its guest (log of 2026-12-03 21:19:55).
+    let webContentsId: number | null = null;
     Object.assign(webview, {
       getWebContentsId: () => {
-        throw new Error(
-          "The WebView must be attached to the DOM and the dom-ready event emitted before this method can be called.",
-        );
+        if (webContentsId === null) {
+          throw new Error(
+            "The WebView must be attached to the DOM and the dom-ready event emitted before this method can be called.",
+          );
+        }
+        return webContentsId;
       },
     });
+
+    // A listener's throw never leaves dispatchEvent; it surfaces as the window's uncaught error.
     const uncaught: string[] = [];
     const onError = (event: ErrorEvent) => {
       uncaught.push(event.message);
@@ -280,14 +285,13 @@ describe("resident browser webviews", () => {
     }
     expect(uncaught).toEqual([]);
     expect(attachedBrowsers).toEqual([]);
+    webContentsId = 303;
 
-    Object.assign(webview, { getWebContentsId: () => 303 });
-    webview.dispatchEvent(new Event("dom-ready"));
-    webview.dispatchEvent(new Event("dom-ready"));
-
-    expect(attachedBrowsers).toEqual([
-      { browserId: "browser-late-id", workspaceId: "workspace-late-id", webContentsId: 303 },
-    ]);
+    await expect
+      .poll(() => attachedBrowsers)
+      .toEqual([
+        { browserId: "browser-late-id", workspaceId: "workspace-late-id", webContentsId: 303 },
+      ]);
   });
 
   it("normalizes an existing resident host back to permanent parking", () => {

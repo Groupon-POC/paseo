@@ -124,6 +124,7 @@ import {
 } from "@/groupon/mac-picker-model";
 import { projectBasePickerItem } from "@/groupon/default-base-branch";
 import { useProjectBaseBranch } from "@/groupon/use-project-base-branch";
+import { useSlowMacServerIds } from "@/groupon/new-chat-store";
 import { useMoveNewChat } from "@/groupon/use-start-new-chat";
 import { useGrouponPreferences } from "@/groupon/preferences";
 import { GROUPON_CHATS } from "@/groupon/strings";
@@ -927,6 +928,7 @@ function useNewWorkspaceInitialContext({
   const workspaceMultiplicityByServerId = useHostFeatureMap(allServerIds, "workspaceMultiplicity");
   const hubMachines = useHubMachinesStore((state) => state.machines);
   const codexServerIds = useCodexServerIds();
+  const slowMacServerIds = useSlowMacServerIds();
   // A registry host no hub Mac stands behind is listed only in a development build.
   const macOptions = useMemo(
     () =>
@@ -936,8 +938,9 @@ function useNewWorkspaceInitialContext({
         allHosts,
         __DEV__,
         codexServerIds,
+        slowMacServerIds,
       ),
-    [allHosts, codexServerIds, hostConnectionStatusByServerId, hubMachines],
+    [allHosts, codexServerIds, hostConnectionStatusByServerId, hubMachines, slowMacServerIds],
   );
   // Groupon Desk: the repositories of all the person's Macs; the page opens on the one of where
   // the person is, on this Mac when it holds it, else on the first Mac that does.

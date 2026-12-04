@@ -12,6 +12,7 @@
  *   release build; listed last, marked "stored host", only in a development build
  * - which can be chosen: a connected Mac only (Your Macs' `connected`); every other Mac is listed
  *   greyed with a short reason ("hand not running", "connecting", "different vault")
+ * - a connected Mac that missed New chat's deadline: still choosable, captioned "slow to answer"
  * - the Mac chosen by default: this Mac when it is connected, else Paseo's own choice
  * - the tools a Mac's hand cannot find, as amber labels (`missing-tools-model.ts`)
  * - the green "This computer" label on this Mac only, apart from the grey caption (`badge`)
@@ -44,7 +45,7 @@ export interface MacPickerOption {
   isThisMac: boolean;
   state: MacPickerState;
   selectable: boolean;
-  /** The grey caption under the name: why the Mac cannot be chosen; null otherwise. */
+  /** The grey caption under the name: why the Mac cannot be chosen, or that it is slow to answer; null otherwise. */
   note: string | null;
   /** The green label after the name, "This computer", on this Mac only; null on every other. */
   badge: string | null;
@@ -87,6 +88,8 @@ export function macPickerOptions(
   includeStoredHosts = false,
   /** The daemons a session using Codex runs on: `codex` is shown missing on those only. */
   codexServerIds: ReadonlySet<string> = NO_SERVER_IDS,
+  /** The daemons that missed New chat's deadline (`new-chat-store.ts`). */
+  slowServerIds: ReadonlySet<string> = NO_SERVER_IDS,
 ): MacPickerOption[] {
   const rows = yourMacRows(views, isOnline);
   const serverIdOfMachine = new Map(views.map((view) => [view.machine.machine, view.serverId]));
@@ -100,8 +103,10 @@ export function macPickerOptions(
   const ordered = [...rows.filter((row) => row.isThisMac), ...rows.filter((row) => !row.isThisMac)];
   const macs = ordered.map((row): MacPickerOption => {
     const selectable = row.state === "connected" && row.openServerId !== null;
-    const reason = row.state === "connected" ? null : NOTE_BY_STATE[row.state];
     const hostServerId = serverIdOfMachine.get(row.id) ?? null;
+    const slow = hostServerId !== null && slowServerIds.has(hostServerId);
+    const connectedNote = slow ? GROUPON_MAC_PICKER.slow : null;
+    const reason = row.state === "connected" ? connectedNote : NOTE_BY_STATE[row.state];
     return {
       id: row.id,
       label: row.label,

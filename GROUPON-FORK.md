@@ -999,6 +999,17 @@ switches the workspace's Changes to the asked comparison once per request, so th
 pick afterwards stays, and diffs the base comparison and the pill's count against the asked base
 (`packages/app/src/groupon/requested-compare.ts`).
 
+## New chat never waits on a slow Mac
+
+A host is "online" once its socket is up, so a daemon hung behind a live relay stays online until
+liveness fails twice, 25 to 45 s later. New chat therefore never awaits a Mac without a deadline
+(`groupon/use-start-new-chat.ts`, `groupon/new-chat-host-model.ts`): a Mac whose "No project"
+answered before in this window opens at once and is asked again behind it; any other gets 4 s, then
+counts as slow and the next online Mac is tried, with a toast naming the slow one. A slow Mac goes
+last in New chat's order and the Mac picker captions it "slow to answer" but keeps it choosable;
+the mark clears on its next answer, even a late one, or after two minutes. The sidebar row spins
+while a start waits; a second press does nothing until it ends.
+
 ## An agent picks its chat's project
 
 New chat's classifier counts a project only when the agent will read or change its files or run

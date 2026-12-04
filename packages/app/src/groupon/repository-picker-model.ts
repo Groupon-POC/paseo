@@ -395,7 +395,8 @@ export function shortPath(path: string): string {
 
 /**
  * The second line of a Mac in the picker while a repository is chosen: why it cannot be chosen
- * (its hand), else where it holds the repository, else that it does not and can clone it.
+ * (its hand), else where it holds the repository, else that it does not and can clone it; a slow
+ * Mac's caption follows.
  */
 export function macRepositoryNote(
   mac: MacPickerOption,
@@ -406,7 +407,7 @@ export function macRepositoryNote(
   let where: string = GROUPON_REPOSITORY_PICKER.missing;
   if (checkout) where = GROUPON_REPOSITORY_PICKER.holds(shortPath(checkout.path));
   else if (cloneTargetOf(entry)) where = GROUPON_REPOSITORY_PICKER.missingCloneable;
-  return where;
+  return mac.note ? `${where} · ${mac.note}` : where;
 }
 
 /** The repository row's second line: the Macs that hold it (a host other than github.com first). */

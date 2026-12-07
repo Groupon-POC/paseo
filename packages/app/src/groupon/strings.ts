@@ -139,6 +139,7 @@ export const GROUPON_MAC_PICKER = {
   otherVault: "different vault",
   failed: "could not connect",
   storedHost: "stored host",
+  slow: "slow to answer",
   unknownMac: "a Mac",
 } as const;
 
@@ -769,6 +770,9 @@ export const GROUPON_CHATS = {
   moveFailed: "The chat could not be moved",
   startFailed: "The chat could not be started",
   noHost: "No Mac is connected",
+  slowFallback: (slowMac: string, openedMac: string) =>
+    `${slowMac} is slow to answer, New chat opened on ${openedMac}`,
+  slow: (mac: string) => `${mac} is slow to answer. Try again in a moment.`,
 } as const;
 
 export const GROUPON_CHAT_DISPLAY = {

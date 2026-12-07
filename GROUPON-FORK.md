@@ -17,7 +17,7 @@ comment are listed here instead (Apache-2.0, section 4(b)):
 | `packages/server/package.json`, `packages/app/package.json` (development), `package-lock.json`                                                                                                         | `smol-toml`: the daemon reads and writes a project's config in `.groupon/desk.toml`; the app's end-to-end helpers write it                                                                                                                                                                                            |
 | `packages/server/package.json`, `package-lock.json`                                                                                                                                                    | `playwright-core` 1.58.2 (the root's installed version): the daemon's own browser for a workspace's browser tabs, section "A browser tab lives on the hand"                                                                                                                                                           |
 | `paseo.json` (removed)                                                                                                                                                                                 | This repository's own worktree setup and scripts moved to `.groupon/desk.toml`                                                                                                                                                                                                                                        |
-| `public-docs/mcp.md`, `skills/paseo/SKILL.md`                                                                                                                                                          | The `set_workspace_label` tool is listed (see the section on an agent labelling its chat)                                                                                                                                                                                                                             |
+| `public-docs/mcp.md`, `skills/paseo/SKILL.md`                                                                                                                                                          | The `set_workspace_label` tool is listed (see the section on an agent labelling its chat); `delete_workspace`, `purge_archived_workspaces` and `list_workspaces { includeArchived }` (see the section on deleting archived workspaces)                                                                                |
 | `packages/desktop/package.json`                                                                                                                                                                        | `productName` Groupon Desk Work                                                                                                                                                                                                                                                                                       |
 | `packages/app/eas.json`                                                                                                                                                                                | Paseo's App Store Connect id removed                                                                                                                                                                                                                                                                                  |
 | `packages/app/public/manifest.json`                                                                                                                                                                    | The web app's name, short name Desk, description and icons (any and maskable)                                                                                                                                                                                                                                         |
@@ -1028,6 +1028,25 @@ as this move carries them out (a second ask of a move already waiting answers th
 (`groupon-cli`'s `desk_move`, `desk_project`) tells the agent its message starts the next turn only
 on that echo, so a daemon older than the follow-up, which answers the workspace alone, never has a
 dropped message promised.
+
+## An agent deletes archived workspaces, on any host
+
+Archiving keeps a workspace's record in `workspaces.json` for good, so an archived pile could only be
+cleaned in the window, Mac by Mac. Three MCP tools clean it from one place
+(`packages/server/src/groupon/archived-workspaces.ts`): `list_workspaces { includeArchived: true }`
+lists archived records with whether their directory is still on disk, `delete_workspace` deletes
+one record, and `purge_archived_workspaces` deletes every record older than `olderThanDays` (of one
+project when `projectId` is given), as a dry run unless `apply: true`. All three take `serverId`:
+another host runs them through the groupon-desk RPCs `groupon-desk.archived-workspaces.list`,
+`.delete` and `.purge`, so a host on an older daemon answers "Unknown Groupon Desk method".
+
+An active workspace is refused (archive it first: archiving stops its agents and terminals). A
+directory is removed only when the record is a worktree workspace, the directory still exists under
+Paseo's worktrees root, and no active record uses it; then it goes the way archiving removes it
+(`git worktree remove --force`, the directory, `git worktree prune`). A local checkout or folder is a
+person's own: its record goes, the directory stays. The directory goes before the record, so a failed
+removal keeps the record and nothing is left on disk without one. The workspace's archived chats
+stay in the archive.
 
 ## An agent labels its chat
 

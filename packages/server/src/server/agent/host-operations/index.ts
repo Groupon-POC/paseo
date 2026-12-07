@@ -1,3 +1,4 @@
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): list_workspaces, delete_workspace and purge_archived_workspaces reach another host's archived workspace records through the groupon-desk RPCs.
 import type { AgentStreamEvent } from "../agent-sdk-types.js";
 import { parentAddressLabels } from "@getpaseo/protocol/agent-labels";
 import type { ActiveTurnBehavior, AgentSnapshotPayload } from "@getpaseo/protocol/messages";
@@ -18,6 +19,8 @@ import { selectAgentListItems } from "../agent-projections.js";
 import { summarizeAgentActivity } from "../activity-curator.js";
 import { expandUserPath } from "../../path-utils.js";
 import type { PaseoToolExecutionContext, PaseoToolResult } from "../tools/types.js";
+import { ARCHIVED_WORKSPACES_RPC } from "../../../groupon/archived-workspaces.js";
+import { GROUPON_DESK_RPC_PLUGIN_ID } from "../../../groupon/train-archived.js";
 
 export class HostOperationRejectedError extends Error {
   readonly code: unknown;
@@ -39,6 +42,8 @@ export interface HostOperations {
   createAgent: HostOperation;
   createWorkspace: HostOperation;
   listWorkspaces: HostOperation;
+  deleteWorkspace: HostOperation;
+  purgeArchivedWorkspaces: HostOperation;
   sendPrompt: HostOperation;
   getStatus: HostOperation;
   getActivity: HostOperation;
@@ -335,7 +340,42 @@ export function createHostResolver(input: {
             const { entries } = await client.fetchWorkspaces({
               includeBackground: args.includeBackground === true,
             });
-            return result({ workspaces: entries.map(workspaceSummary) });
+            if (args.includeArchived !== true) {
+              return result({ workspaces: entries.map(workspaceSummary) });
+            }
+            const archived = (await client.invokePluginRpc(
+              GROUPON_DESK_RPC_PLUGIN_ID,
+              ARCHIVED_WORKSPACES_RPC.list,
+              {},
+            )) as { workspaces: unknown[] };
+            return result({
+              workspaces: entries.map(workspaceSummary),
+              archivedWorkspaces: archived.workspaces,
+            });
+          },
+          async deleteWorkspace(args) {
+            return result(
+              await client.invokePluginRpc(
+                GROUPON_DESK_RPC_PLUGIN_ID,
+                ARCHIVED_WORKSPACES_RPC.delete,
+                {
+                  workspaceId: args.workspaceId,
+                },
+              ),
+            );
+          },
+          async purgeArchivedWorkspaces(args) {
+            return result(
+              await client.invokePluginRpc(
+                GROUPON_DESK_RPC_PLUGIN_ID,
+                ARCHIVED_WORKSPACES_RPC.purge,
+                {
+                  olderThanDays: args.olderThanDays,
+                  projectId: args.projectId,
+                  apply: args.apply === true,
+                },
+              ),
+            );
           },
           async createWorkspace(args) {
             const isolation = z.enum(["local", "worktree"]).parse(args.isolation);

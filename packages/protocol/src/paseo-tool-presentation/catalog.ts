@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the timeline entry of set_workspace_label.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the timeline entries of set_workspace_label, delete_workspace and purge_archived_workspaces.
 /**
  * One entry per Paseo MCP tool: the timeline label, the context shown after it,
  * and how the expanded details lay out the call.
@@ -215,6 +215,19 @@ export const PASEO_TOOL_CATALOG = {
       inputOrder: ["workspaceId"],
       outputFields: ["workspaceId", "archivedAgentIds", "removedDirectory"],
     },
+  },
+  delete_workspace: {
+    label: "Delete workspace",
+    context: field("workspaceId"),
+    detail: {
+      inputOrder: ["workspaceId"],
+      outputFields: ["workspaceId", "cwd", "removesDirectory", "directoryKeptReason"],
+    },
+  },
+  purge_archived_workspaces: {
+    label: "Purge archived workspaces",
+    context: field("olderThanDays"),
+    detail: { inputOrder: ["olderThanDays", "projectId", "apply"] },
   },
   list_workspace_scripts: { label: "List scripts", detail: { inputOrder: ["workspaceId"] } },
   start_workspace_script: {

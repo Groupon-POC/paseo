@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): set_workspace_label on the real label service.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): set_workspace_label on the real label service; list_workspaces with archived records, delete_workspace and purge_archived_workspaces on a real registry and worktree, here and on another host.
 import {
   createFinishSubscriptions,
   createFinishObservation,
@@ -86,6 +86,9 @@ import type { DaemonConfigStore } from "../daemon-config-store.js";
 import type { BrowserToolsBroker, BrowserToolsExecuteInput } from "../browser-tools/broker.js";
 import type { BrowserToolsResponsePayload } from "../browser-tools/errors.js";
 import { createWorkspaceLabelService } from "../workspace-labels/index.js";
+import { createWorktree } from "../../utils/worktree.js";
+import type { ToolHosts } from "./host-operations/index.js";
+import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { createWorkspaceProvisioningService } from "../session/workspace-provisioning/workspace-provisioning-service.js";
 
 const REPO_CWD = resolvePath("/tmp/repo");
@@ -890,7 +893,12 @@ async function createAgentMcpServer(
   const server = await createAgentMcpServerWithDependencies({
     agentMessages: () => messages,
     finishSubscriptions: () => subscriptions,
-    workspaceRegistry: { get: async () => null, list: async () => [], upsert: async () => {} },
+    workspaceRegistry: {
+      get: async () => null,
+      list: async () => [],
+      upsert: async () => {},
+      remove: async () => {},
+    },
     ...options,
   });
   serverSubscriptionRecords.set(server, records);
@@ -5037,6 +5045,258 @@ describe("set_workspace_label MCP tool", () => {
     } finally {
       await host.cleanup();
     }
+  });
+});
+
+describe("archived workspace MCP tools", () => {
+  const logger = createTestLogger();
+
+  async function createArchiveHost() {
+    const root = realpathSync(await mkdtemp(join(tmpdir(), "paseo-mcp-archived-")));
+    const repoDir = join(root, "repo");
+    const paseoHome = join(root, "paseo-home");
+    const worktreesRoot = join(root, "worktrees");
+    await mkdir(repoDir);
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: repoDir, stdio: "pipe" });
+    git("init", "-b", "main");
+    git("config", "user.email", "test@example.com");
+    git("config", "user.name", "Test");
+    await writeFile(join(repoDir, "README.md"), "initial\n");
+    git("add", ".");
+    git("-c", "commit.gpgsign=false", "commit", "-m", "initial");
+    const worktree = await createWorktree({
+      cwd: repoDir,
+      worktreeSlug: "done",
+      source: { kind: "branch-off", baseBranch: "main", branchName: "done" },
+      runSetup: false,
+      paseoHome,
+      worktreesRoot,
+    });
+    const workspaceRegistry = new FileBackedWorkspaceRegistry(
+      join(paseoHome, "projects", "workspaces.json"),
+      logger,
+    );
+    const base = {
+      projectId: "proj_1",
+      createdAt: "2026-10-01T09:00:00.000Z",
+      updatedAt: "2026-10-01T09:00:00.000Z",
+    };
+    await workspaceRegistry.upsert(
+      createPersistedWorkspaceRecord({
+        ...base,
+        workspaceId: "wks_done",
+        cwd: worktree.worktreePath,
+        kind: "worktree",
+        displayName: "done",
+        worktreeRoot: worktree.worktreePath,
+        isPaseoOwnedWorktree: true,
+        mainRepoRoot: repoDir,
+      }),
+    );
+    await workspaceRegistry.archive("wks_done", "2026-10-02T09:00:00.000Z");
+    await workspaceRegistry.upsert(
+      createPersistedWorkspaceRecord({
+        ...base,
+        workspaceId: "wks_checkout",
+        cwd: repoDir,
+        kind: "local_checkout",
+        displayName: "repo",
+      }),
+    );
+    await workspaceRegistry.archive("wks_checkout", "2026-10-03T09:00:00.000Z");
+    await workspaceRegistry.upsert(
+      createPersistedWorkspaceRecord({
+        ...base,
+        workspaceId: "wks_live",
+        cwd: repoDir,
+        kind: "local_checkout",
+        displayName: "live",
+      }),
+    );
+    const { agentManager, agentStorage } = createTestDeps();
+    const server = await createAgentMcpServer({
+      agentManager,
+      agentStorage,
+      providerSnapshotManager: createOpenCodeManager().manager,
+      workspaceRegistry,
+      paseoHome,
+      worktreesRoot,
+      logger,
+    });
+    return {
+      server,
+      repoDir,
+      worktreePath: worktree.worktreePath,
+      workspaceRegistry,
+      cleanup: () => rm(root, { recursive: true, force: true }),
+    };
+  }
+
+  it("lists archived records with whether their directory exists only when asked", async () => {
+    const host = await createArchiveHost();
+    try {
+      const tool = registeredTool(host.server, "list_workspaces");
+      const active = await invokeToolWithParsedInput(tool, {});
+      expect(
+        active.structuredContent.workspaces.map((w: { workspaceId: string }) => w.workspaceId),
+      ).toEqual(["wks_live"]);
+      expect(active.structuredContent.archivedWorkspaces).toBeUndefined();
+
+      const all = await invokeToolWithParsedInput(tool, { includeArchived: true });
+      expect(all.structuredContent.archivedWorkspaces).toEqual([
+        {
+          workspaceId: "wks_checkout",
+          projectId: "proj_1",
+          title: "repo",
+          cwd: host.repoDir,
+          isolation: "local",
+          archivedAt: "2026-10-03T09:00:00.000Z",
+          directoryExists: true,
+        },
+        {
+          workspaceId: "wks_done",
+          projectId: "proj_1",
+          title: "done",
+          cwd: host.worktreePath,
+          isolation: "worktree",
+          archivedAt: "2026-10-02T09:00:00.000Z",
+          directoryExists: true,
+        },
+      ]);
+    } finally {
+      await host.cleanup();
+    }
+  });
+
+  it("delete_workspace removes an archived worktree and its record, and refuses an active workspace", async () => {
+    const host = await createArchiveHost();
+    try {
+      const tool = registeredTool(host.server, "delete_workspace");
+      await expect(invokeToolWithParsedInput(tool, { workspaceId: "wks_live" })).rejects.toThrow(
+        "Workspace wks_live is not archived; archive it first with archive_workspace",
+      );
+      expect(await host.workspaceRegistry.get("wks_live")).not.toBeNull();
+
+      const deleted = await invokeToolWithParsedInput(tool, { workspaceId: "wks_done" });
+      expect(deleted.structuredContent).toMatchObject({
+        workspaceId: "wks_done",
+        removedRecord: true,
+        removesDirectory: true,
+        directoryKeptReason: null,
+      });
+      await expect(access(host.worktreePath)).rejects.toThrow();
+      expect(await host.workspaceRegistry.get("wks_done")).toBeNull();
+
+      const checkout = await invokeToolWithParsedInput(tool, { workspaceId: "wks_checkout" });
+      expect(checkout.structuredContent).toMatchObject({
+        removesDirectory: false,
+        directoryKeptReason: "local_workspace",
+      });
+      await access(join(host.repoDir, "README.md"));
+    } finally {
+      await host.cleanup();
+    }
+  });
+
+  it("purge_archived_workspaces is a dry run until apply is true", async () => {
+    const host = await createArchiveHost();
+    try {
+      const tool = registeredTool(host.server, "purge_archived_workspaces");
+      const dry = await invokeToolWithParsedInput(tool, { olderThanDays: 1 });
+      expect(dry.structuredContent).toMatchObject({ apply: false, failed: [] });
+      expect(
+        dry.structuredContent.workspaces.map((w: { workspaceId: string }) => w.workspaceId),
+      ).toEqual(["wks_done", "wks_checkout"]);
+      expect((await host.workspaceRegistry.list()).map((w) => w.workspaceId).sort()).toEqual([
+        "wks_checkout",
+        "wks_done",
+        "wks_live",
+      ]);
+
+      const applied = await invokeToolWithParsedInput(tool, { olderThanDays: 1, apply: true });
+      expect(applied.structuredContent).toMatchObject({ apply: true, failed: [] });
+      expect((await host.workspaceRegistry.list()).map((w) => w.workspaceId)).toEqual(["wks_live"]);
+      await expect(access(host.worktreePath)).rejects.toThrow();
+    } finally {
+      await host.cleanup();
+    }
+  });
+
+  it("routes delete and purge to another host's groupon-desk RPCs by serverId", async () => {
+    const calls: Array<{ serverId: string; pluginId: string; method: string; input: unknown }> = [];
+    let destination = "";
+    const remote = {
+      invokePluginRpc: async (pluginId: string, method: string, input: unknown) => {
+        calls.push({ serverId: destination, pluginId, method, input });
+        if (method === "groupon-desk.archived-workspaces.list") return { workspaces: [] };
+        return { routed: method };
+      },
+      fetchWorkspaces: async () => ({ entries: [] }),
+    } as unknown as DaemonClient;
+    const hosts: ToolHosts = {
+      directory: async () =>
+        ({ hosts: [] }) as unknown as Awaited<ReturnType<ToolHosts["directory"]>>,
+      use: async (serverId, action) => {
+        destination = serverId;
+        return action(remote);
+      },
+    };
+    const { agentManager, agentStorage } = createTestDeps();
+    const server = await createAgentMcpServer({
+      agentManager,
+      agentStorage,
+      providerSnapshotManager: createOpenCodeManager().manager,
+      serverId: "srv_here",
+      hosts: () => hosts,
+      logger,
+    });
+
+    const deleted = await invokeToolWithParsedInput(registeredTool(server, "delete_workspace"), {
+      workspaceId: "wks_far",
+      serverId: "srv_far",
+    });
+    const purged = await invokeToolWithParsedInput(
+      registeredTool(server, "purge_archived_workspaces"),
+      { olderThanDays: 30, projectId: "proj_far", serverId: "srv_far" },
+    );
+    const listed = await invokeToolWithParsedInput(registeredTool(server, "list_workspaces"), {
+      includeArchived: true,
+      serverId: "srv_far",
+    });
+
+    expect(deleted.structuredContent).toEqual({
+      routed: "groupon-desk.archived-workspaces.delete",
+      serverId: "srv_far",
+    });
+    expect(purged.structuredContent).toEqual({
+      routed: "groupon-desk.archived-workspaces.purge",
+      serverId: "srv_far",
+    });
+    expect(listed.structuredContent).toEqual({
+      workspaces: [],
+      archivedWorkspaces: [],
+      serverId: "srv_far",
+    });
+    expect(calls).toEqual([
+      {
+        serverId: "srv_far",
+        pluginId: "groupon-desk",
+        method: "groupon-desk.archived-workspaces.delete",
+        input: { workspaceId: "wks_far" },
+      },
+      {
+        serverId: "srv_far",
+        pluginId: "groupon-desk",
+        method: "groupon-desk.archived-workspaces.purge",
+        input: { olderThanDays: 30, projectId: "proj_far", apply: false },
+      },
+      {
+        serverId: "srv_far",
+        pluginId: "groupon-desk",
+        method: "groupon-desk.archived-workspaces.list",
+        input: {},
+      },
+    ]);
   });
 });
 

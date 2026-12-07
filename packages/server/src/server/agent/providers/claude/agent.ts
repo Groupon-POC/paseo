@@ -150,6 +150,7 @@ import { withTimeout } from "../../../../utils/promise-timeout.js";
 import { terminateWithTreeKill } from "../../../../utils/tree-kill.js";
 import { execCommand } from "../../../../utils/spawn.js";
 import { composeSystemPromptParts } from "../../system-prompt.js";
+import { isClaudeNarrationSignature, isClaudeNarrationThinkingBlock } from "./narration.js";
 
 const fsPromises = promises;
 const CLAUDE_SETTING_SOURCES: NonNullable<ClaudeOptions["settingSources"]> = [
@@ -1200,15 +1201,19 @@ function buildClaudePlanPermissionActions(
   return actions;
 }
 
-interface TimelineFragment {
-  kind: "assistant" | "reasoning";
-  text: string;
-}
+// A streamed thinking block is only classified when its signature arrives at the block's end:
+// its deltas wait in `pendingThinking`, then join the assistant text (narration) or the reasoning.
+type TimelineFragment =
+  | { kind: "assistant"; text: string; narration: boolean }
+  | { kind: "reasoning"; text: string }
+  | { kind: "thinking_delta"; text: string }
+  | { kind: "thinking_signature"; signature: string };
 
 interface TimelineMessageState {
   id: string;
   assistantText: string;
   reasoningText: string;
+  pendingThinking: string;
   emittedAssistantLength: number;
   emittedReasoningLength: number;
   stopped: boolean;
@@ -1325,27 +1330,57 @@ class TimelineAssembler {
     fragments: TimelineFragment[],
   ): AgentTimelineItem[] {
     for (const fragment of fragments) {
-      if (fragment.kind === "assistant") {
-        state.assistantText += fragment.text;
-      } else {
-        state.reasoningText += fragment.text;
+      switch (fragment.kind) {
+        case "assistant":
+          state.assistantText = appendAssistantFragment(state.assistantText, fragment);
+          break;
+        case "reasoning":
+          state.reasoningText += fragment.text;
+          break;
+        case "thinking_delta":
+          state.pendingThinking += fragment.text;
+          break;
+        case "thinking_signature":
+          this.settlePendingThinking(state, isClaudeNarrationSignature(fragment.signature));
+          break;
       }
     }
     return this.emitNewContent(state);
+  }
+
+  private settlePendingThinking(state: TimelineMessageState, narration: boolean): void {
+    const text = state.pendingThinking;
+    state.pendingThinking = "";
+    if (!text) {
+      return;
+    }
+    if (narration) {
+      state.assistantText = appendAssistantFragment(state.assistantText, {
+        text,
+        narration: true,
+      });
+    } else {
+      state.reasoningText += text;
+    }
   }
 
   private applyAbsoluteFragments(
     state: TimelineMessageState,
     fragments: TimelineFragment[],
   ): AgentTimelineItem[] {
-    const assistantText = fragments
-      .filter((fragment) => fragment.kind === "assistant")
-      .map((fragment) => fragment.text)
-      .join("");
-    const reasoningText = fragments
-      .filter((fragment) => fragment.kind === "reasoning")
-      .map((fragment) => fragment.text)
-      .join("");
+    let assistantText = "";
+    let reasoningText = "";
+    for (const fragment of fragments) {
+      if (fragment.kind === "assistant") {
+        assistantText = appendAssistantFragment(assistantText, fragment);
+      } else if (fragment.kind === "reasoning") {
+        reasoningText += fragment.text;
+      }
+    }
+    if (assistantText.length > 0 || reasoningText.length > 0) {
+      // A complete frame supersedes whatever thinking was still waiting for its signature.
+      state.pendingThinking = "";
+    }
 
     if (assistantText.length > 0) {
       if (!assistantText.startsWith(state.assistantText)) {
@@ -1368,6 +1403,8 @@ class TimelineAssembler {
       return [];
     }
     state.stopped = true;
+    // A thinking block that never received a signature is reasoning, as before narration existed.
+    this.settlePendingThinking(state, false);
     const items = this.emitNewContent(state);
     if (runId && this.activeMessageByRun.get(runId) === messageId) {
       this.activeMessageByRun.delete(runId);
@@ -1410,6 +1447,7 @@ class TimelineAssembler {
       id: messageId,
       assistantText: "",
       reasoningText: "",
+      pendingThinking: "",
       emittedAssistantLength: 0,
       emittedReasoningLength: 0,
       stopped: false,
@@ -1450,7 +1488,7 @@ class TimelineAssembler {
       if (content.length === 0) {
         return [];
       }
-      return [{ kind: "assistant", text: content }];
+      return [{ kind: "assistant", text: content, narration: false }];
     }
     const blocks = Array.isArray(content) ? content : [content];
     const fragments: TimelineFragment[] = [];
@@ -1463,14 +1501,28 @@ class TimelineAssembler {
         typeof rawBlock.text === "string" &&
         rawBlock.text.length > 0
       ) {
-        fragments.push({ kind: "assistant", text: rawBlock.text });
+        fragments.push({ kind: "assistant", text: rawBlock.text, narration: false });
       }
       if (
-        (rawBlock.type === "thinking" || rawBlock.type === "thinking_delta") &&
+        rawBlock.type === "thinking" &&
         typeof rawBlock.thinking === "string" &&
         rawBlock.thinking.length > 0
       ) {
-        fragments.push({ kind: "reasoning", text: rawBlock.thinking });
+        fragments.push(
+          isClaudeNarrationThinkingBlock(rawBlock)
+            ? { kind: "assistant", text: rawBlock.thinking, narration: true }
+            : { kind: "reasoning", text: rawBlock.thinking },
+        );
+      }
+      if (
+        rawBlock.type === "thinking_delta" &&
+        typeof rawBlock.thinking === "string" &&
+        rawBlock.thinking.length > 0
+      ) {
+        fragments.push({ kind: "thinking_delta", text: rawBlock.thinking });
+      }
+      if (rawBlock.type === "signature_delta" && typeof rawBlock.signature === "string") {
+        fragments.push({ kind: "thinking_signature", signature: rawBlock.signature });
       }
     }
     return fragments;
@@ -1490,6 +1542,21 @@ class TimelineAssembler {
     const messageContainer = toObjectRecord(event.message);
     return readTrimmedString(event.message_id) ?? readTrimmedString(messageContainer?.id) ?? null;
   }
+}
+
+/**
+ * Narration is its own paragraph: Claude Code renders each block apart, and the assembler keeps a
+ * message's assistant text as one string. Live and absolute frames use this same rule, so the
+ * streamed text stays a prefix of the final one.
+ */
+function appendAssistantFragment(
+  current: string,
+  fragment: { text: string; narration: boolean },
+): string {
+  if (fragment.narration && current.length > 0 && !current.endsWith("\n")) {
+    return `${current}\n\n${fragment.text}`;
+  }
+  return current + fragment.text;
 }
 
 function isSyntheticUserEntry(entry: unknown): boolean {
@@ -5580,6 +5647,10 @@ class ClaudeAgentSession implements AgentSession {
         break;
       case "thinking":
       case "thinking_delta":
+        if (isClaudeNarrationThinkingBlock(block)) {
+          this.appendTextBlockToTimeline({ type: "text", text: block.thinking }, context);
+          break;
+        }
         if (typeof block.thinking === "string" && block.thinking && !context.suppressReasoning) {
           context.items.push({ type: "reasoning", text: block.thinking });
         }
@@ -6351,7 +6422,40 @@ function isProviderImageMessage(item: AgentTimelineItem): boolean {
   return item.type === "assistant_message" && isProviderImageMarkdown(item.text);
 }
 
+/**
+ * A prompt that reaches Claude Code while a turn runs is not journaled as a user record: it is an
+ * `attachment` of type `queued_command`, delivered inside the running turn. It is still the
+ * person's (or another agent's) message, so history replays it as the user record it stands for.
+ */
+function readQueuedCommandAsUserEntry(entry: ClaudeHistoryEntry): ClaudeHistoryEntry | null {
+  if (entry.type !== "attachment") {
+    return null;
+  }
+  const attachment = toObjectRecord(entry.attachment);
+  if (attachment?.type !== "queued_command") {
+    return null;
+  }
+  const prompt = attachment.prompt;
+  if (typeof prompt !== "string" && !Array.isArray(prompt)) {
+    return null;
+  }
+  // No uuid: the attachment's uuid is not a user record Claude Code can rewind to.
+  return {
+    type: "user",
+    timestamp: entry.timestamp,
+    isSidechain: entry.isSidechain,
+    message: { role: "user", content: prompt },
+  };
+}
+
 export function convertClaudeHistoryEntry(
+  entry: ClaudeHistoryEntry,
+  mapBlocks: (content: string | ClaudeContentChunk[]) => AgentTimelineItem[],
+): AgentTimelineItem[] {
+  return convertClaudeConversationEntry(readQueuedCommandAsUserEntry(entry) ?? entry, mapBlocks);
+}
+
+function convertClaudeConversationEntry(
   entry: ClaudeHistoryEntry,
   mapBlocks: (content: string | ClaudeContentChunk[]) => AgentTimelineItem[],
 ): AgentTimelineItem[] {

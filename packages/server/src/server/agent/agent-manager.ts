@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a submitted prompt's user_message names its author when the sender gave one (`notePromptAuthor`); a reload can move the agent into another workspace (`reloadAgentSession`'s `workspaceId`, a chat's relocation into a worktree).
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a submitted prompt's user_message names its author and its origin when the sender gave them (`notePromptAuthor`, `notePromptOrigin`); a reload can move the agent into another workspace (`reloadAgentSession`'s `workspaceId`, a chat's relocation into a worktree).
 import { projectTimelineRows } from "./timeline-projection.js";
 import type { PluginLifecycle } from "../plugins/lifecycle/index.js";
 import { describeHookAgent, publishAgentStream } from "../plugins/lifecycle/index.js";
@@ -18,7 +18,11 @@ import {
   PARENT_AGENT_ID_LABEL,
 } from "@getpaseo/protocol/agent-labels";
 import type { Logger } from "pino";
-import type { ToolPolicy, UserMessageAuthor } from "@getpaseo/protocol/agent-types";
+import type {
+  ToolPolicy,
+  UserMessageAuthor,
+  UserMessageOrigin,
+} from "@getpaseo/protocol/agent-types";
 import type { ProviderPaseoToolsPolicy } from "@getpaseo/protocol/provider-config";
 import { z } from "zod";
 import type { TerminalManager } from "../../terminal/terminal-manager.js";
@@ -767,6 +771,8 @@ export class AgentManager {
   private readonly timelineStore: InMemoryAgentTimelineStore;
   /** Groupon Desk: who wrote a prompt not yet on the timeline, by agent and client message id. */
   private readonly promptAuthors = new Map<string, UserMessageAuthor>();
+  /** Groupon Desk: what sent a prompt not yet on the timeline (another agent, a schedule), keyed the same way. */
+  private readonly promptOrigins = new Map<string, UserMessageOrigin>();
   private readonly providerSubagents = new ProviderSubagentStore();
   private readonly agentsAwaitingInitialSnapshotPersist = new Set<string>();
   private readonly sessionEventTails = new Map<string, Promise<void>>();
@@ -4837,6 +4843,18 @@ export class AgentManager {
     this.promptAuthors.set(promptAuthorKey(agentId, clientMessageId), author);
   }
 
+  /**
+   * Groupon Desk: remember what sent the prompt `clientMessageId` (another agent, a schedule), so
+   * the user_message recorded for it carries that origin. Same bounds and lifetime as the authors.
+   */
+  notePromptOrigin(agentId: string, clientMessageId: string, origin: UserMessageOrigin): void {
+    if (this.promptOrigins.size >= PROMPT_AUTHORS_MAX) {
+      const oldest = this.promptOrigins.keys().next();
+      if (!oldest.done) this.promptOrigins.delete(oldest.value);
+    }
+    this.promptOrigins.set(promptAuthorKey(agentId, clientMessageId), origin);
+  }
+
   private recordSubmittedPrompt(
     agent: ActiveManagedAgent,
     prompt: AgentPromptInput,
@@ -4847,12 +4865,15 @@ export class AgentManager {
     const authorKey = promptAuthorKey(agent.id, clientMessageId);
     const author = this.promptAuthors.get(authorKey);
     this.promptAuthors.delete(authorKey);
+    const origin = this.promptOrigins.get(authorKey);
+    this.promptOrigins.delete(authorKey);
     const items = projectAgentMessages({
       type: "user_message",
       text: submittedPromptText(prompt),
       clientMessageId,
       ...(options?.messageId ? { messageId: options.messageId } : {}),
       ...(author ? { author } : {}),
+      ...(origin ? { origin } : {}),
     });
     for (const item of items) {
       // Human attempts stay in history on rejection; delivery notifications require acceptance.

@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a user message keeps its author from the timeline, through every merge; a thought keeps when it started, so a finished one says how long it took; one compaction shows one "Compacting" marker, even when a turn is interrupted in the middle of it.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a user message keeps its author and its origin (the person, another agent, a schedule, a wake-up) from the timeline, through every merge; a thought keeps when it started, so a finished one says how long it took; one compaction shows one "Compacting" marker, even when a turn is interrupted in the middle of it.
 import type { AgentMessage } from "@getpaseo/protocol/agent-message";
 import type {
   AgentProvider,
@@ -6,6 +6,7 @@ import type {
   JsonValue,
   ToolCallDetail,
   UserMessageAuthor,
+  UserMessageOrigin,
 } from "@getpaseo/protocol/agent-types";
 import { timelineItemIdentity } from "@getpaseo/protocol/timeline-identity";
 import type { AgentAttachment, AgentStreamEventPayload } from "@getpaseo/protocol/messages";
@@ -105,6 +106,8 @@ export interface UserMessageItem {
   attachments?: AgentAttachment[];
   /** Groupon Desk: who wrote it, when the daemon was told. */
   author?: UserMessageAuthor;
+  /** Groupon Desk: what sent it (another agent, a schedule, a wake-up); absent is the person. */
+  origin?: UserMessageOrigin;
 }
 
 export interface UserMessageInput {
@@ -118,6 +121,7 @@ export interface UserMessageInput {
   images?: UserMessageImageAttachment[];
   attachments?: AgentAttachment[];
   author?: UserMessageAuthor;
+  origin?: UserMessageOrigin;
 }
 
 export function createUserMessage(input: UserMessageInput): UserMessageItem {
@@ -139,6 +143,7 @@ export function createUserMessage(input: UserMessageInput): UserMessageItem {
       ? { attachments: input.attachments }
       : {}),
     ...(input.author ? { author: input.author } : {}),
+    ...(input.origin ? { origin: input.origin } : {}),
   };
 }
 
@@ -235,6 +240,21 @@ interface UserMessageProductionResult {
   matched: boolean;
 }
 
+function isSameUserMessage(existing: UserMessageItem, merged: UserMessageItem): boolean {
+  return (
+    existing.id === merged.id &&
+    existing.clientMessageId === merged.clientMessageId &&
+    existing.messageId === merged.messageId &&
+    existing.timelineCursor === merged.timelineCursor &&
+    existing.text === merged.text &&
+    existing.timestamp === merged.timestamp &&
+    existing.images === merged.images &&
+    existing.attachments === merged.attachments &&
+    existing.author === merged.author &&
+    existing.origin === merged.origin
+  );
+}
+
 function produceUserMessage(
   items: StreamItem[],
   incoming: UserMessageItem,
@@ -268,18 +288,9 @@ function produceUserMessage(
     messageId: incoming.messageId ?? existing.messageId,
     timelineCursor: incoming.timelineCursor ?? existing.timelineCursor,
     author: incoming.author ?? existing.author,
+    origin: incoming.origin ?? existing.origin,
   });
-  if (
-    existing.id === merged.id &&
-    existing.clientMessageId === merged.clientMessageId &&
-    existing.messageId === merged.messageId &&
-    existing.timelineCursor === merged.timelineCursor &&
-    existing.text === merged.text &&
-    existing.timestamp === merged.timestamp &&
-    existing.images === merged.images &&
-    existing.attachments === merged.attachments &&
-    existing.author === merged.author
-  ) {
+  if (isSameUserMessage(existing, merged)) {
     return { items, index, message: existing, matched: true };
   }
   const next = [...items];
@@ -903,6 +914,7 @@ function appendUserMessage(
   timelineCursor?: TimelinePosition,
   turnId?: string,
   author?: UserMessageAuthor,
+  origin?: UserMessageOrigin,
 ): StreamItem[] {
   const { chunk, hasContent } = normalizeChunk(text);
   if (!hasContent) {
@@ -919,6 +931,7 @@ function appendUserMessage(
     text: chunk,
     timestamp,
     author,
+    origin,
   });
   return upsertUserMessage(state, nextItem);
 }
@@ -1541,6 +1554,7 @@ function reduceTimelineEvent(
           timelineCursor,
           event.turnId,
           item.author,
+          item.origin,
         ),
       );
     case "assistant_message":
@@ -1915,6 +1929,7 @@ function applyCanonicalUserMessageEvent(params: {
     text: normalized.chunk,
     timestamp,
     author: event.item.author,
+    origin: event.item.origin,
   });
   if (unmatchedInsert === "head") {
     const reconciled = upsertUserMessageAcrossStream({

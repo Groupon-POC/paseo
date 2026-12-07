@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a user message by a colleague or another agent draws in its own tint with a name chip (groupon/message-author.tsx). A tool call follows the Describe tool calls setting, its name set apart from its title by weight; an MCP call is titled as its server titles the tool (groupon/mcp-tool-titles.ts); a question call shows its answered form in the history, open until folded, and nothing while it waits (groupon/answered-questions.tsx). A review sent from the diff shows as a card of its comments, each opening the diff at its line (groupon/review-attachment-card.tsx).
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a user message by a colleague or another agent draws in its own tint with a name chip (groupon/message-author.tsx); one another agent or a schedule sent is framed under a header and a badge, and a wake-up is one muted line that opens to its prompt (groupon/message-origin.tsx). A tool call follows the Describe tool calls setting, its name set apart from its title by weight; an MCP call is titled as its server titles the tool (groupon/mcp-tool-titles.ts); a question call shows its answered form in the history, open until folded, and nothing while it waits (groupon/answered-questions.tsx). A review sent from the diff shows as a card of its comments, each opening the diff at its line (groupon/review-attachment-card.tsx).
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { getAgentAttachmentPillContent } from "@/attachments/attachment-pill-content";
 import { ReviewAttachmentCard } from "@/groupon/review-attachment-card";
@@ -32,8 +32,15 @@ import { resolveToolCallIcon } from "@/utils/tool-call-icon";
 import { useTargetAgentTitle } from "@/tool-calls/use-target-agent-title";
 import { useMcpToolTitle } from "@/groupon/mcp-tool-titles";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import type { UserMessageAuthor } from "@getpaseo/protocol/agent-types";
+import type { UserMessageAuthor, UserMessageOrigin } from "@getpaseo/protocol/agent-types";
 import { AuthorChip, authorStyles, useMessageLook } from "@/groupon/message-author";
+import {
+  OriginHeader,
+  originStyles,
+  useMessageOrigin,
+  WakeupMessage,
+  type MessageOriginBubble,
+} from "@/groupon/message-origin";
 import { AnsweredQuestions } from "@/groupon/answered-questions";
 import type { AgentMessage } from "@getpaseo/protocol/agent-message";
 import type { AgentCapabilityFlags, ToolCallDetail } from "@getpaseo/protocol/agent-types";
@@ -111,6 +118,8 @@ interface UserMessageProps {
   disableOuterSpacing?: boolean;
   /** Groupon Desk: who wrote it; a colleague's message is drawn in its own tint with a name chip. */
   author?: UserMessageAuthor;
+  /** Groupon Desk: what sent it (another agent, a schedule, a wake-up); absent is the person. */
+  origin?: UserMessageOrigin;
 }
 
 const MessageOuterSpacingContext = createContext(false);
@@ -395,6 +404,18 @@ function UserMessageImagePill({ image, onOpen, accessibilityLabel }: UserMessage
 
 const MESSAGE_TEXT_DATASET = { messageText: "true" };
 
+/** Groupon Desk: the header over a user bubble: what sent it (agent, schedule), else a colleague's chip. */
+function UserMessageHeader({
+  look,
+  framed,
+}: {
+  look: ReturnType<typeof useMessageLook>;
+  framed: MessageOriginBubble["framed"];
+}) {
+  if (framed) return <OriginHeader look={framed} />;
+  return look.kind !== "mine" ? <AuthorChip look={look} /> : null;
+}
+
 export const UserMessage = memo(function UserMessage({
   serverId,
   agentId,
@@ -410,9 +431,12 @@ export const UserMessage = memo(function UserMessage({
   isPending = false,
   disableOuterSpacing,
   author,
+  origin,
 }: UserMessageProps) {
   const look = useMessageLook(author);
-  const isColleague = look.kind !== "mine";
+  // Groupon Desk: a message another agent or a schedule sent is framed; a wake-up is one line.
+  const { framed, wakeupLine } = useMessageOrigin(origin, timestamp);
+  const isColleague = look.kind !== "mine" || framed !== null;
   const isCompact = useIsCompactFormFactor();
   const { t } = useTranslation();
   const [isHovered, setIsHovered] = useState(false);
@@ -462,11 +486,12 @@ export const UserMessage = memo(function UserMessage({
   const bubbleStyle = useMemo(
     () => [
       userMessageStylesheet.bubble,
-      look.kind === "colleague" ? authorStyles.colleagueBubble : null,
-      look.kind === "agent" ? authorStyles.agentBubble : null,
+      !framed && look.kind === "colleague" ? authorStyles.colleagueBubble : null,
+      !framed && look.kind === "agent" ? authorStyles.agentBubble : null,
+      framed ? originStyles.framedBubble : null,
       isColleague ? authorStyles.colleagueBubbleCorner : null,
     ],
-    [isColleague, look.kind],
+    [isColleague, look.kind, framed],
   );
   const imagePreviewContainerStyle = useMemo(
     () => [
@@ -493,6 +518,14 @@ export const UserMessage = memo(function UserMessage({
     [showTrailingRow, isColleague],
   );
 
+  if (wakeupLine !== null) {
+    return (
+      <View style={containerStyle} testID="user-message" aria-busy={isPending}>
+        <WakeupMessage line={wakeupLine} text={message} />
+      </View>
+    );
+  }
+
   return (
     <View style={containerStyle} testID="user-message" aria-busy={isPending}>
       <View
@@ -500,7 +533,7 @@ export const UserMessage = memo(function UserMessage({
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
       >
-        {look.kind !== "mine" ? <AuthorChip look={look} /> : null}
+        <UserMessageHeader look={look} framed={framed} />
         <View style={bubbleStyle}>
           {hasImages ? (
             <View style={imagePreviewContainerStyle}>

@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a user_message timeline item may name its author. A shell detail may carry its `description`.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a user_message timeline item may name its author and its origin. A shell detail may carry its `description`.
 import type {
   AgentFeature,
   AgentFeatureSelect,
@@ -9,6 +9,7 @@ import type {
   ProviderOptions,
   ToolPolicy,
   UserMessageAuthor,
+  UserMessageOrigin,
 } from "@getpaseo/protocol/agent-types";
 import type { AgentMessage } from "@getpaseo/protocol/agent-message";
 import type { AgentAttachment } from "@getpaseo/protocol/messages";
@@ -402,6 +403,8 @@ export type AgentTimelineItem =
       clientMessageId?: string;
       /** Groupon Desk: the person who wrote it, when the sender named one. */
       author?: UserMessageAuthor;
+      /** Groupon Desk: what sent it (another agent, a schedule, a wake-up); absent is the person. */
+      origin?: UserMessageOrigin;
     }
   | { type: "assistant_message"; text: string; messageId?: string }
   | { type: "reasoning"; text: string }

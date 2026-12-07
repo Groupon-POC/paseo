@@ -21,6 +21,7 @@ import {
 import { createImportDescriptorScheduler } from "./import-descriptor-scheduler.js";
 import { claudeProjectDirSync } from "./project-dir.js";
 import { streamSession } from "../test-utils/session-stream-adapter.js";
+import { signatureOfKind } from "../test-utils/claude-narration-signature.js";
 import type {
   ImportableProviderSession,
   AgentPromptInput,
@@ -416,6 +417,48 @@ describe("convertClaudeHistoryEntry", () => {
 
     expect(convertClaudeHistoryEntry(entry, mapBlocks)).toEqual(mappedTimeline);
     expect(mapBlocks).toHaveBeenCalledWith(entry.message.content);
+  });
+
+  // The record shape Claude Code journals for a prompt delivered while a turn runs
+  // (kestrel session, 2026-12-07 16:25 UTC); there is no user record for it.
+  test("replays a prompt delivered mid-turn as the person's message", () => {
+    const entry = {
+      parentUuid: "0fc77d50-83ed-4b87-89c9-4f1872d3114c",
+      isSidechain: false,
+      type: "attachment",
+      uuid: "aea54317-9ec6-400f-948f-dd4c4cddbd58",
+      timestamp: "2026-12-07T16:25:33.512Z",
+      attachment: {
+        type: "queued_command",
+        prompt: [{ type: "text", text: "so send it. do it" }],
+        source_uuid: "373ad184-c226-4faf-b613-73b50ff77ee0",
+        commandMode: "prompt",
+        timestamp: "2026-12-07T16:25:33.512Z",
+        hostsOwnTurn: true,
+      },
+    };
+
+    expect(convertClaudeHistoryEntry(entry, () => [])).toEqual([
+      { type: "user_message", text: "so send it. do it" },
+    ]);
+  });
+
+  test("replays a string prompt delivered mid-turn and ignores other attachments", () => {
+    const queued = {
+      type: "attachment",
+      uuid: "queued-string",
+      attachment: { type: "queued_command", prompt: "ship it", commandMode: "prompt" },
+    };
+    const other = {
+      type: "attachment",
+      uuid: "other",
+      attachment: { type: "edited_text_file", filename: "a.ts" },
+    };
+
+    expect(convertClaudeHistoryEntry(queued, () => [])).toEqual([
+      { type: "user_message", text: "ship it" },
+    ]);
+    expect(convertClaudeHistoryEntry(other, () => [])).toEqual([]);
   });
 });
 
@@ -3923,6 +3966,145 @@ describe("ClaudeAgentSession context window usage", () => {
         messageId: "assistant-third-party-1",
       },
     ]);
+  });
+  function timelineItemsOf(events: AgentStreamEvent[]): AgentTimelineItem[] {
+    return events.flatMap((event) => (event.type === "timeline" ? [event.item] : []));
+  }
+
+  function joinedText(items: AgentTimelineItem[], type: "assistant_message" | "reasoning"): string {
+    let text = "";
+    for (const item of items) {
+      if (item.type === type) text += item.text;
+    }
+    return text;
+  }
+
+  const narrationReply = "Builder is filing the support case now; I report when it is sent.\n\n";
+  const narrationSignature = signatureOfKind("narration");
+  const thinkingSignature = signatureOfKind("thinking");
+
+  function streamEvent(event: Record<string, unknown>): Record<string, unknown> {
+    return { type: "stream_event", event, session_id: "session-1" };
+  }
+
+  // The frames of one API message as Claude Code streams it with partial messages: a reasoning
+  // block, a narration block, then a ScheduleWakeup call (kestrel's loop re-arm).
+  function narrationThenWakeupTurn(): Array<Record<string, unknown>> {
+    const messageId = "msg_narration_1";
+    const wakeupCall = {
+      type: "tool_use",
+      id: "toolu_wakeup_1",
+      name: "ScheduleWakeup",
+      input: { delaySeconds: 1200, prompt: "/loop tick", reason: "next tick" },
+    };
+    return [
+      createInitMessage(),
+      streamEvent({ type: "message_start", message: { id: messageId, usage: {} } }),
+      streamEvent({
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "thinking", thinking: "", signature: "" },
+      }),
+      streamEvent({
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "thinking_delta", thinking: "Weighing the next step." },
+      }),
+      streamEvent({
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "signature_delta", signature: thinkingSignature },
+      }),
+      streamEvent({ type: "content_block_stop", index: 0 }),
+      streamEvent({
+        type: "content_block_start",
+        index: 1,
+        content_block: { type: "thinking", thinking: "", signature: "" },
+      }),
+      streamEvent({
+        type: "content_block_delta",
+        index: 1,
+        delta: { type: "thinking_delta", thinking: narrationReply.slice(0, 20) },
+      }),
+      streamEvent({
+        type: "content_block_delta",
+        index: 1,
+        delta: { type: "thinking_delta", thinking: narrationReply.slice(20) },
+      }),
+      streamEvent({
+        type: "content_block_delta",
+        index: 1,
+        delta: { type: "signature_delta", signature: narrationSignature },
+      }),
+      streamEvent({ type: "content_block_stop", index: 1 }),
+      {
+        type: "assistant",
+        message: {
+          id: messageId,
+          role: "assistant",
+          content: [{ type: "thinking", thinking: narrationReply, signature: narrationSignature }],
+        },
+        session_id: "session-1",
+        uuid: "assistant-narration-frame",
+      },
+      streamEvent({ type: "content_block_start", index: 2, content_block: wakeupCall }),
+      streamEvent({ type: "content_block_stop", index: 2 }),
+      {
+        type: "assistant",
+        message: { id: messageId, role: "assistant", content: [wakeupCall] },
+        session_id: "session-1",
+        uuid: "assistant-wakeup-frame",
+      },
+      streamEvent({ type: "message_stop" }),
+      createSuccessResult({ result: narrationReply }),
+    ];
+  }
+
+  test("a narration block before a tool call streams as the assistant's message", async () => {
+    const session = await createSessionForTurns([narrationThenWakeupTurn()]);
+    try {
+      const events = await collectStreamEvents(session);
+      const items = timelineItemsOf(events);
+      const assistantText = joinedText(items, "assistant_message");
+      const reasoningText = joinedText(items, "reasoning");
+
+      expect(assistantText).toBe(narrationReply);
+      expect(reasoningText).toBe("Weighing the next step.");
+      const narrationIndex = items.findIndex((item) => item.type === "assistant_message");
+      const wakeupIndex = items.findIndex(
+        (item) => item.type === "tool_call" && item.name === "ScheduleWakeup",
+      );
+      expect(narrationIndex).toBeGreaterThanOrEqual(0);
+      expect(wakeupIndex).toBeGreaterThan(narrationIndex);
+    } finally {
+      await session.close();
+    }
+  });
+
+  test("a narration block in a complete assistant record maps to an assistant message", async () => {
+    const session = await createSessionForTest();
+    try {
+      const events = session.translateMessageToEvents({
+        type: "assistant",
+        message: {
+          id: "msg_history_1",
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: "Private reasoning.", signature: thinkingSignature },
+            { type: "thinking", thinking: narrationReply, signature: narrationSignature },
+          ],
+        },
+        session_id: "session-1",
+        uuid: "assistant-history-1",
+      } as unknown as SDKMessage);
+
+      expect(timelineItemsOf(events)).toEqual([
+        { type: "reasoning", text: "Private reasoning." },
+        { type: "assistant_message", text: narrationReply },
+      ]);
+    } finally {
+      await session.close();
+    }
   });
 });
 

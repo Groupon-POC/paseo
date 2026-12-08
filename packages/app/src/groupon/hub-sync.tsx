@@ -1,4 +1,4 @@
-// Added for Groupon Desk (fork of Paseo, Apache-2.0): every Mac on the hub becomes a Paseo host, through the hand's door or through Core; this Mac's connects directly; the list stays current while the window is open.
+// Added for Groupon Desk (fork of Paseo, Apache-2.0): every Mac on the hub becomes a Paseo host, through the hand's door or through Core; this Mac's connects directly; the list stays current while the window is open; a Mac the hub no longer names loses its host.
 
 /**
  * After sign-in, the person's Macs come from the hub (`GET /user/groupon_desk/machines`). Each Mac
@@ -35,6 +35,12 @@
  *
  * Every read also asks the desktop app which hub Mac it runs on (`readThisMachineId`), so this Mac
  * is named and listed first even while its hand, and so its daemon, is not running.
+ *
+ * A Mac the hub no longer names (forgotten: sold, wiped, a test server gone) loses its host after
+ * the read (`forgottenHostIds`): otherwise Paseo keeps it saved for good, its workspaces stay in
+ * the sidebar, and archiving one waits on a daemon that never answers. Only a host reached through
+ * a relay alone goes (no host is added by hand here; a direct one is this Mac's own daemon), and
+ * nothing goes while a Mac's offer failed to open or the hub lists no Mac at all.
  */
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
@@ -44,6 +50,7 @@ import {
   isHostRuntimeConnected,
   useHostRegistryStatus,
 } from "@/runtime/host-runtime";
+import type { HostProfile } from "@/types/host-connection";
 import { Backoff, retryableFailure, type BackoffClock } from "./core-backoff";
 import { coreRelayEndpoint } from "./core-relay";
 import { openSealedText } from "./crypto";
@@ -181,6 +188,40 @@ export async function addMachine(
   }
 }
 
+/**
+ * The saved hosts of Macs the hub no longer names. Empty while any Mac's daemon is unknown (its
+ * offer failed to open without naming it), so a Mac that only failed this read keeps its host,
+ * and when the hub lists no Mac at all. A host with a direct connection stays: it is this Mac's.
+ */
+export function forgottenHostIds(
+  hosts: readonly HostProfile[],
+  views: readonly HubMachineView[],
+): string[] {
+  if (views.length === 0) return [];
+  if (views.some((view) => view.state === "failed" && view.serverId === null)) return [];
+  const named = new Set(views.flatMap((view) => (view.serverId ? [view.serverId] : [])));
+  return hosts
+    .filter(
+      (host) =>
+        !named.has(host.serverId) &&
+        host.connections.length > 0 &&
+        host.connections.every((connection) => connection.type === "relay"),
+    )
+    .map((host) => host.serverId);
+}
+
+/** Removes the hosts of Macs the hub no longer names; one that cannot be removed is left for the next read. */
+async function removeForgottenHosts(views: readonly HubMachineView[]): Promise<void> {
+  const store = getHostRuntimeStore();
+  for (const serverId of forgottenHostIds(store.getHosts(), views)) {
+    try {
+      await store.removeHost(serverId);
+    } catch (error) {
+      console.warn("[GrouponHubSync] Failed to remove the host of a Mac the hub forgot", error);
+    }
+  }
+}
+
 export const useHubMachinesStore = create<HubMachinesState>((set, get) => ({
   machines: [],
   thisMachineId: null,
@@ -207,6 +248,7 @@ export const useHubMachinesStore = create<HubMachinesState>((set, get) => ({
       for (const machine of machines) {
         views.push(await addMachine(machine, sealKey, localDaemons, viaCore, thisMachineId));
       }
+      await removeForgottenHosts(views);
       set({
         machines: views,
         thisMachineId,

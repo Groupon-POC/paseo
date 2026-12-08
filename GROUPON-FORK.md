@@ -71,7 +71,10 @@ Paseo's code for these stays, so a rebase onto a new tag stays small; only the w
   its disk image (`GROUPON_DESK_DOWNLOAD_URL`). The hub is re-read every 15 s on that screen, and for the
   whole window (`groupon/hub-sync.tsx`, so Your Macs and the `On <Mac>` picker never need a restart) every
   30 s while it is in the foreground, at once when it regains focus or visibility, and when a hub
-  Mac's connection comes online or drops; a failed read keeps the last list and its error line. Each hub Mac's
+  Mac's connection comes online or drops; a failed read keeps the last list and its error line. A Mac the hub no
+  longer names (forgotten on the hub: sold, wiped, a test server gone) loses its saved host after the read, and with it
+  its workspaces in the sidebar (`forgottenHostIds`): only a host reached through a relay alone, and nothing while a
+  Mac's offer failed to open or the hub lists no Mac. Each hub Mac's
   relay offer arrives sealed under the person's relay key; since Paseo 0.13 a relay connection must
   carry the daemon's password, so the hand seals the offer and the password together and
   `groupon/sealed-pairing.ts` opens both (an offer an older hand sealed alone still opens, without a

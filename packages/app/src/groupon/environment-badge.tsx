@@ -50,7 +50,7 @@ export function GrouponEnvironmentBadge({ placement }: { placement: "footer" | "
     const fresh = environmentBadge({
       choiceOffered: CHOICE_OFFERED,
       environmentId,
-      pageHref: typeof window !== "undefined" ? window.location.href : null,
+      pageHref: isWeb && typeof window !== "undefined" ? window.location.href : null,
     });
     const url = fresh?.openProdUrl ?? badge?.openProdUrl ?? null;
     if (url) void openExternalUrl(url);

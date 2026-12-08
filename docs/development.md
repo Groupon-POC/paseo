@@ -85,7 +85,7 @@ Paseo worktrees expose the native iOS dev app through the `ios-simulator` servic
 **Prerequisites (macOS only).** The service shells out to the Apple toolchain, so beyond the `npm ci` that worktree setup runs you must install:
 
 - **Xcode** (the full app, not just the Command Line Tools) — install it from the Mac App Store, or from `developer.apple.com/download` for a specific version. It provides `xcodebuild` and `xcrun simctl`; accept its license and let first-run component installation finish before starting the service.
-- **An iOS Simulator runtime with at least one iPhone device type**. Recent Xcode versions may not bundle a runtime — add one via Xcode → Settings → Components (older Xcode: "Platforms"). The service targets `iPhone 16 Pro` by default (override with `PASEO_IOS_DEVICE_TYPE`) and falls back to any iPhone; it fails with `No iPhone simulator device type is installed` when none exist.
+- **An iOS Simulator runtime with at least one iPhone device type**. Recent Xcode versions may not bundle a runtime — add one via Xcode → Settings → Components (older Xcode: "Platforms"), or `xcodebuild -downloadPlatform iOS`. Install the runtime that matches your Xcode: on Xcode 27 the XCTest runner that `agent-device` drives hangs on an iOS 17 runtime. The service creates `iPhone 16 Pro` (override with `PASEO_IOS_DEVICE_TYPE`) on the newest runtime that supports it, else the newest numbered Pro, else any iPhone (`scripts/ios-simulator-device.mjs`). A runtime lists only the iPhones it supports, and Xcode 27.2 adds a device-specific runtime of the same version, which is why the choice goes by runtime.
 - **Homebrew** — CocoaPods itself installs automatically: `expo prebuild` runs `pod install` on a cold worktree, and when the CocoaPods CLI is missing the runner installs it for you. It tries `gem install cocoapods` first and falls back to Homebrew (`brew install cocoapods`), so having Homebrew available lets that fallback succeed without a manual step.
 
 `serve-sim`, Expo, and Metro come from `npm ci`, and CocoaPods installs itself on the first prebuild as described above.
@@ -97,6 +97,8 @@ Worktree setup best-effort seeds the generated iOS project and newest native bui
 Starting the service must not create, focus, reveal, or leave behind macOS Simulator.app windows — a guard hides Simulator.app every 250ms, so the native window vanishes if you focus it. The user-visible surface is the interactive `/.sim` preview: a `serve-sim` stream (60 FPS MJPEG + a WebSocket control channel) that Metro mounts at `basePath: "/.sim"` (`packages/app/metro.config.cjs`) and that forwards taps and gestures, so first-launch prompts like "Open in PaseoDebug?" are answered there, not in the native window. Open the `${PASEO_URL}/.sim` link the service prints — not `serve-sim`'s raw stream port (`:3100`), which is view-only. Because the stream sits behind the daemon proxy it is convenient for remote viewing but laggy up close; for fast local dev at the Mac, use the native simulator path below.
 
 **Troubleshooting.** If `xcrun simctl` fails with `unable to find utility "simctl"`, the active developer directory is still the Command Line Tools even though Xcode is installed. Point it at Xcode: `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer`, then confirm with `xcrun --find simctl`.
+
+On Xcode 27 the preview does not start: `serve-sim` dies with `Library not loaded: @rpath/SimulatorKit.framework`, because Xcode 27 moved SimulatorKit to `Contents/SharedFrameworks` and replaced Simulator.app with DeviceHub.app (`Contents/Applications/DeviceHub.app`). Use the local simulator path below until `serve-sim` follows.
 
 ### Running the iOS app on a local simulator
 
@@ -116,6 +118,8 @@ EXPO_PUBLIC_LOCAL_DAEMON=localhost:6768 npm run ios                          # s
 ```
 
 The iOS simulator shares the Mac's loopback, so `localhost:<port>` reaches the host daemon directly.
+
+**Gotcha — an iPhone paired with this Mac over Wi-Fi drops the simulator's connections.** Xcode keeps a tunnel (`utun`, owned by `remotepairingd`) to each paired iPhone on the network. When that tunnel goes down and up, the Mac's interfaces change, the simulator reports a better path, and CFNetwork ends every TCP socket of the app at once: the relay WebSockets close with 1006 "Socket is not connected", sometimes every 30 seconds. Each drop matches a teardown in `log show --last 10m --predicate 'process == "remotepairingd" AND eventMessage CONTAINS "Tearing down"'`. Take the phone off the Mac's network while you test in the simulator. A real phone drops its sockets the same way when it changes network, so the app has to reconnect from it either way.
 
 **Gotcha — `EXPO_PUBLIC_*` is inlined into the JS bundle at Metro bundle time, not read at runtime.** Set it in the same shell that starts Metro. If the app still connects to the old daemon, Metro served a cached bundle; re-bundle clean with `cd packages/app && EXPO_PUBLIC_LOCAL_DAEMON=… npx expo start -c` and reload the app.
 

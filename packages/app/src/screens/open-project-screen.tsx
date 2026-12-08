@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the { G } mark; the History tile; the From GitHub tile; Your phone in place of Pair device; Your access wraps under the tiles rather than being cut; the Improve this repository tile.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the { G } mark; the History tile; the From GitHub tile; Your phone in place of Pair device; Your access wraps under the tiles rather than being cut; the Improve this repository tile. On a phone the home keeps only Add a project and From GitHub (owner, 2026-12-08).
 import { useHosts, useHostRuntimeLastError } from "@/runtime/host-runtime";
 import { useCallback, useEffect, useState, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
@@ -122,52 +122,56 @@ export function OpenProjectScreen() {
                 testID="open-project-groupon-github"
                 accent
               />
-              <HomeTile
-                icon={History}
-                title={GROUPON_HISTORY.title}
-                description={GROUPON_HISTORY.openHint}
-                onPress={handleOpenHistory}
-                testID="open-project-hub-history"
-              />
-              <HomeTile
-                icon={Inbox}
-                title={t("openProject.tiles.importSession.title")}
-                description={t("openProject.tiles.importSession.description")}
-                onPress={importSession.open}
-                testID="open-project-import-session"
-              />
-              <HomeTile
-                icon={Plug}
-                title={t("openProject.tiles.setupProviders.title")}
-                description={t("openProject.tiles.setupProviders.description")}
-                onPress={handleOpenProviders}
-                testID="open-project-setup-providers"
-              />
-              {localServerId ? (
-                <HomeTile
-                  icon={Smartphone}
-                  title={GROUPON_PHONE.title}
-                  description={GROUPON_PHONE.tileDescription}
-                  onPress={handleOpenPhone}
-                  testID="open-project-phone"
-                />
-              ) : null}
-              <HomeTile
-                icon={BookOpen}
-                title={GROUPON_STANDARDS.title}
-                description={GROUPON_STANDARDS.tileDescription}
-                onPress={handleOpenStandards}
-                testID="open-project-standards"
-              />
-              <HomeTile
-                icon={WandSparkles}
-                title={GROUPON_IMPROVE.title}
-                description={GROUPON_IMPROVE.tileDescription}
-                onPress={handleOpenImprove}
-                testID="open-project-improve-repository"
-              />
+              {isCompactLayout ? null : (
+                <>
+                  <HomeTile
+                    icon={History}
+                    title={GROUPON_HISTORY.title}
+                    description={GROUPON_HISTORY.openHint}
+                    onPress={handleOpenHistory}
+                    testID="open-project-hub-history"
+                  />
+                  <HomeTile
+                    icon={Inbox}
+                    title={t("openProject.tiles.importSession.title")}
+                    description={t("openProject.tiles.importSession.description")}
+                    onPress={importSession.open}
+                    testID="open-project-import-session"
+                  />
+                  <HomeTile
+                    icon={Plug}
+                    title={t("openProject.tiles.setupProviders.title")}
+                    description={t("openProject.tiles.setupProviders.description")}
+                    onPress={handleOpenProviders}
+                    testID="open-project-setup-providers"
+                  />
+                  {localServerId ? (
+                    <HomeTile
+                      icon={Smartphone}
+                      title={GROUPON_PHONE.title}
+                      description={GROUPON_PHONE.tileDescription}
+                      onPress={handleOpenPhone}
+                      testID="open-project-phone"
+                    />
+                  ) : null}
+                  <HomeTile
+                    icon={BookOpen}
+                    title={GROUPON_STANDARDS.title}
+                    description={GROUPON_STANDARDS.tileDescription}
+                    onPress={handleOpenStandards}
+                    testID="open-project-standards"
+                  />
+                  <HomeTile
+                    icon={WandSparkles}
+                    title={GROUPON_IMPROVE.title}
+                    description={GROUPON_IMPROVE.tileDescription}
+                    onPress={handleOpenImprove}
+                    testID="open-project-improve-repository"
+                  />
+                </>
+              )}
             </View>
-            <HomeAccess />
+            {isCompactLayout ? null : <HomeAccess />}
           </View>
         </View>
         <View style={styles.communityRow}>

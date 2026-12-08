@@ -231,7 +231,8 @@ Electron's own scheme and the phone apps keep the old paths.
 A small card says so (`groupon/install-card.tsx`, its model `groupon/install-card-model.ts`): on
 iOS Safari not yet installed, the three steps with the Share icon; on Android Chrome, an Install
 button bound to the browser's `beforeinstallprompt` (`groupon/install-prompt.ts` keeps the event from
-the moment the page loads). It sits under the gate's sign-in and vault steps with "Not now"
+the moment the page loads, on the web only: React Native's global `window` has no `addEventListener`,
+and listening there crashed the phone app at start). It sits under the gate's sign-in and vault steps with "Not now"
 (remembered on the device, `installCardDismissed`) and in Settings > Groupon as Home screen, where
 it has no dismissal so the steps stay reachable. Nothing shows in the Electron window, a phone app or a
 desktop browser, nor once launched from the home screen (`navigator.standalone` or
@@ -573,7 +574,8 @@ while it is used (`groupon/collapse-while-typing.tsx`).
 ## Your access and the Standards page
 
 The home page (`screens/open-project-screen.tsx`) carries Your access beside its tiles on a wide
-window and above them on a narrow one (`groupon/home-access.tsx`, its words in
+window and above them on a narrow one, never on a phone ([The phone](#the-phone-projects-first-the-rest-behind-one-icon))
+(`groupon/home-access.tsx`, its words in
 `groupon/home-access-model.ts`): every Encore app the platform hands out with the person's standing
 and Ask for access (the plugin's `groupon.encore-apps` and `groupon.encore-request-access`), and per
 GitHub host the organisations and teams the person is in, the command that signs gh in where it is
@@ -639,6 +641,18 @@ The heading folds the section and the limits below it to two lines (owner, 2026-
 "Connected computers · 3 online", then one line naming each account with its fullest limit
 ("zaruba 90% · info3 85%"). Pressing either line unfolds both; the choice is kept on the device
 (`footerPanelCollapsed` in `groupon/preferences.ts`; the lines in `groupon/sidebar-fold-model.ts`).
+
+## The phone: projects first, the rest behind one icon
+
+On a phone (`useIsCompactFormFactor`) the person wants a workspace and its chat, so the desktop's
+extras step aside (owner, 2026-12-08: "the person only wants the list of projects, the workspaces
+under them, and to write to the AI there"). The home page keeps only Add a project and From GitHub:
+History, Import session, Set up
+providers, Your phone, Standards, Improve this repository and Your access stay on the desktop. The
+sidebar's footer keeps its line of icons; the update row, Connected computers and the subscriptions
+wait behind the Usage icon, whose colour still shows the fullest limit, and unfold above it on a
+press (`components/left-sidebar.tsx`, `SidebarFooter`'s `phone`). They fold again whenever the
+sidebar mounts. A window of any width keeps them in the footer.
 
 ## Improve this repository
 

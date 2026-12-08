@@ -754,6 +754,11 @@ export const GROUPON_USAGE_FOLD = {
   unfold: "Show every subscription",
 } as const;
 
+/** On a phone the sidebar footer's sections sit behind one icon (owner, 2026-12-08). */
+export const GROUPON_PHONE_STATUS = {
+  title: "Computers and usage",
+} as const;
+
 /** The sidebar's update row, above Connected computers (owner, 2026-10-29). */
 export const GROUPON_DESK_UPDATE = {
   available: (what: string) => `Update available: ${what}`,

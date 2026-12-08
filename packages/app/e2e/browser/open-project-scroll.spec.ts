@@ -1,3 +1,4 @@
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a phone's home keeps only Add a project and From GitHub, so its last tile is From GitHub.
 import { type Page } from "@playwright/test";
 import { test, expect } from "../support/fixtures";
 
@@ -11,8 +12,8 @@ async function scrollToHomeFooter(page: Page) {
   await page.mouse.wheel(0, 1500);
 }
 
-async function expectHomeActionsReachable(page: Page) {
-  const providers = page.getByTestId("open-project-setup-providers");
+async function expectHomeActionsReachable(page: Page, lastTile = "open-project-setup-providers") {
+  const providers = page.getByTestId(lastTile);
   const community = page.getByRole("button", { name: "Community", exact: true });
   await expect(providers).toBeInViewport({ ratio: 1 });
   await expect(community).toBeInViewport({ ratio: 1 });
@@ -27,7 +28,8 @@ test("home actions remain reachable on a short phone screen", async ({ page }, t
   await page.setViewportSize({ width: 320, height: 568 });
   await openProjectHome(page);
   await scrollToHomeFooter(page);
-  await expectHomeActionsReachable(page);
+  await expectHomeActionsReachable(page, "open-project-groupon-github");
+  await expect(page.getByTestId("open-project-setup-providers")).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath("home-scrolled.png") });
 });
 

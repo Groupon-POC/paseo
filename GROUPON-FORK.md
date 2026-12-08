@@ -1002,6 +1002,24 @@ switches the workspace's Changes to the asked comparison once per request, so th
 pick afterwards stays, and diffs the base comparison and the pill's count against the asked base
 (`packages/app/src/groupon/requested-compare.ts`).
 
+## A message another agent, a schedule or a wake-up sent looks different from the person's
+
+A user message carries an optional `origin` (`{ kind, name?, id? }`, kinds `person`, `agent`,
+`schedule`, `wakeup`) on `send_agent_message_request` and on the timeline's `user_message`. It is
+set where the message is created, never read off its text: a sender passes it with the prompt
+(`DaemonClient.sendAgentMessage`'s `origin`, kept like the author until the user_message is
+recorded), and the Claude provider reads Claude Code's own metadata for what it put in itself
+(`groupon/claude-message-origin.ts`: a transcript row's `turnOrigin: "scheduled"` is a wake-up, a
+peer origin is an agent). `kind` stays a string on the wire; a window that does not know a kind
+draws the person's bubble. The chat frames an agent's or a schedule's message in the other-agent
+tint under "from <title>" or "schedule <name>" and a badge, and draws a wake-up as one muted line
+("tick fired 17:11") that opens to the prompt (`groupon/message-origin.tsx`).
+
+Limits: the origin of a prompt a sender passed lives in memory, as the author does, so a chat
+rebuilt from Claude's history after a daemon restart shows that message as the person's again. A
+Claude Code cron fire is an `isMeta` row and stays hidden, as before. The hand's `desk_send` sets
+the origin only once the groupon CLI passes `origin: { kind: "agent", name, id }` with its prompt.
+
 ## New chat never waits on a slow Mac
 
 A host is "online" once its socket is up, so a daemon hung behind a live relay stays online until

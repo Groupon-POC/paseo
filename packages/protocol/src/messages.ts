@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a user message carries an optional author (send_agent_message, send_agent_message_request, the timeline's user_message); a creation snapshot names the step it is on (`step`). A directory source may ask to stay in place on a shared trunk (`inPlaceOnTrunk`). A shell detail may carry its `description`. The daemon's browser tabs (`browser.*`, `features.daemonBrowser`, `capabilities.browser`); a window on the hand's own Mac hosts their pages (`browser.page_host.*`, `browser.page.*`, `features.browserPageHost`).
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a user message carries an optional author and origin (send_agent_message, send_agent_message_request, the timeline's user_message); a creation snapshot names the step it is on (`step`). A directory source may ask to stay in place on a shared trunk (`inPlaceOnTrunk`). A shell detail may carry its `description`. The daemon's browser tabs (`browser.*`, `features.daemonBrowser`, `capabilities.browser`); a window on the hand's own Mac hosts their pages (`browser.page_host.*`, `browser.page.*`, `features.browserPageHost`).
 import { AgentMessageSchema } from "./agent-message.js";
 import {
   HostsListRequestSchema,
@@ -693,6 +693,13 @@ export const UserMessageAuthorSchema = z.object({
   device: z.string().optional(),
 });
 
+/** Groupon Desk: what put a user message into the chat (`UserMessageOrigin`); `kind` stays a string so a later kind parses. */
+export const UserMessageOriginSchema = z.object({
+  kind: z.string().min(1),
+  name: z.string().optional(),
+  id: z.string().optional(),
+});
+
 // zod-aot 0.20.4 miscompiles this as a nested discriminated union by omitting
 // the inner tool_call branch from the generated outer dispatch.
 export const AgentTimelineItemPayloadSchema: z.ZodType<AgentTimelineItem, unknown> = z.union([
@@ -702,6 +709,7 @@ export const AgentTimelineItemPayloadSchema: z.ZodType<AgentTimelineItem, unknow
     messageId: z.string().optional(),
     clientMessageId: z.string().optional(),
     author: UserMessageAuthorSchema.optional(),
+    origin: UserMessageOriginSchema.optional(),
   }),
   z.object({
     type: z.literal("assistant_message"),
@@ -1245,6 +1253,7 @@ export const SendAgentMessageSchema = z.object({
   images: z.array(ImageAttachmentSchema).optional(),
   attachments: AgentAttachmentsSchema,
   author: UserMessageAuthorSchema.optional(),
+  origin: UserMessageOriginSchema.optional(),
 });
 
 // ============================================================================
@@ -1409,6 +1418,8 @@ export const SendAgentMessageRequestSchema = z.object({
   attachments: AgentAttachmentsSchema,
   /** Groupon Desk: the person who wrote the prompt; recorded on the timeline's user_message. */
   author: UserMessageAuthorSchema.optional(),
+  /** Groupon Desk: what sent the prompt (another agent, a schedule); recorded on the user_message. */
+  origin: UserMessageOriginSchema.optional(),
 });
 
 export const WaitForFinishRequestSchema = z.object({

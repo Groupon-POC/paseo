@@ -669,6 +669,21 @@ export const GROUPON_IMPROVE = {
   ].join("\n"),
 } as const;
 
+/** What put a user message into the chat (`message-origin-model.ts`): another agent, a schedule, a wake-up. */
+export const GROUPON_ORIGIN = {
+  anotherAgent: "another agent",
+  fromAgent: (name: string) => `from ${name}`,
+  schedule: (name: string | null) => (name ? `schedule ${name}` : "schedule"),
+  agentBadge: "agent",
+  scheduleBadge: "schedule",
+  wakeupBadge: "wake-up",
+  label: (header: string) => `Not written by you: ${header}`,
+  wakeup: "wake-up fired",
+  wakeupAt: (time: string) => `tick fired ${time}`,
+  showPrompt: "Show the prompt",
+  hidePrompt: "Hide the prompt",
+} as const;
+
 export const GROUPON_AUTHOR = {
   /** A message whose writer the window cannot name. */
   someone: "Someone",

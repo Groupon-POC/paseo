@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a prompt's author reaches the agent manager before the run starts.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a prompt's author and origin reach the agent manager before the run starts.
 import { prepareAgentMessage, type AgentPromptSource } from "./agent-messages/index.js";
 import type { Logger } from "pino";
 
@@ -7,7 +7,7 @@ import type { AgentManager, ManagedAgent } from "./agent-manager.js";
 import type { AgentStorage } from "./agent-storage.js";
 import { ensureAgentLoaded } from "./agent-loading.js";
 import { isStaleProviderSessionError } from "./stale-provider-session-error.js";
-import type { UserMessageAuthor } from "@getpaseo/protocol/agent-types";
+import type { UserMessageAuthor, UserMessageOrigin } from "@getpaseo/protocol/agent-types";
 import type { ActiveTurnBehavior } from "@getpaseo/protocol/messages";
 
 export type AgentUnarchiveController = Pick<AgentManager, "notifyAgentState" | "unarchiveSnapshot">;
@@ -220,6 +220,8 @@ export interface SendPromptToAgentParams {
   messageId?: string;
   /** Groupon Desk: the person who wrote the prompt, recorded on its user_message (needs a message id). */
   author?: UserMessageAuthor;
+  /** Groupon Desk: what sent the prompt (another agent, a schedule), recorded on its user_message (needs a message id). */
+  origin?: UserMessageOrigin;
   activeTurnBehavior?: ActiveTurnBehavior;
   runOptions?: AgentRunOptions;
   /** Optional mode to set on the agent before the run starts. */
@@ -317,6 +319,9 @@ export async function sendPromptToAgent(
   // Groupon Desk: the user_message recorded for this prompt names its author.
   if (params.author && delivery.messageId) {
     params.agentManager.notePromptAuthor(params.agentId, delivery.messageId, params.author);
+  }
+  if (params.origin && delivery.messageId) {
+    params.agentManager.notePromptOrigin(params.agentId, delivery.messageId, params.origin);
   }
   return sendPreparedPromptToAgent({
     ...params,

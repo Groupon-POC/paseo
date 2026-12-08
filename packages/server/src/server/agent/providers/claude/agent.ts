@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): history replay renders only user and assistant entries, never Claude Code's api-request-blob or another bookkeeping entry that carries a `message`; a Bash call that installs, builds or tests waits while the worktree's setup runs (`groupon/worktree-setup-state.ts`, ledger WW-93); after a Claude process's first turn its connected MCP servers are handed, unawaited, to the reader of their tools' titles (`groupon/mcp-tool-titles.ts`).
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): history replay renders only user and assistant entries, never Claude Code's api-request-blob or another bookkeeping entry that carries a `message`; a Bash call that installs, builds or tests waits while the worktree's setup runs (`groupon/worktree-setup-state.ts`, ledger WW-93); after a Claude process's first turn its connected MCP servers are handed, unawaited, to the reader of their tools' titles (`groupon/mcp-tool-titles.ts`). A user message Claude Code put in itself (a /loop or cron wake-up, another session's message) carries its origin, live and on replay (`groupon/claude-message-origin.ts`).
 import { validateProviderOptions } from "../../provider-options.js";
 import { knownEnvOf, sharedMcpToolTitles } from "../../../../groupon/mcp-tool-titles.js";
 import {
@@ -150,6 +150,7 @@ import { withTimeout } from "../../../../utils/promise-timeout.js";
 import { terminateWithTreeKill } from "../../../../utils/tree-kill.js";
 import { execCommand } from "../../../../utils/spawn.js";
 import { composeSystemPromptParts } from "../../system-prompt.js";
+import { claudeUserMessageOrigin } from "../../../../groupon/claude-message-origin.js";
 import { isClaudeNarrationSignature, isClaudeNarrationThinkingBlock } from "./narration.js";
 
 const fsPromises = promises;
@@ -4841,6 +4842,23 @@ class ClaudeAgentSession implements AgentSession {
     message: Extract<SDKMessage, { type: "user" }>,
     events: AgentStreamEvent[],
   ): void {
+    // Groupon Desk: a message Claude Code put in itself (a wake-up, a peer) carries its origin.
+    const firstEvent = events.length;
+    this.appendUserMessageEventsWithoutOrigin(message, events);
+    const origin = claudeUserMessageOrigin(message);
+    if (!origin) return;
+    for (let index = firstEvent; index < events.length; index += 1) {
+      const event = events[index];
+      if (event?.type === "timeline" && event.item.type === "user_message") {
+        events[index] = { ...event, item: { ...event.item, origin } };
+      }
+    }
+  }
+
+  private appendUserMessageEventsWithoutOrigin(
+    message: Extract<SDKMessage, { type: "user" }>,
+    events: AgentStreamEvent[],
+  ): void {
     if (isSyntheticUserEntry(message)) {
       return;
     }
@@ -6422,6 +6440,21 @@ function isProviderImageMessage(item: AgentTimelineItem): boolean {
   return item.type === "assistant_message" && isProviderImageMarkdown(item.text);
 }
 
+/** A replayed user message; Groupon Desk: a wake-up or a peer's message keeps its origin. */
+function historyUserMessage(
+  entry: ClaudeHistoryEntry,
+  text: string,
+  messageId: string | null,
+): AgentTimelineItem {
+  const origin = claudeUserMessageOrigin(entry);
+  return {
+    type: "user_message",
+    text,
+    ...(messageId ? { messageId } : {}),
+    ...(origin ? { origin } : {}),
+  };
+}
+
 /**
  * A prompt that reaches Claude Code while a turn runs is not journaled as a user record: it is an
  * `attachment` of type `queued_command`, delivered inside the running turn. It is still the
@@ -6488,11 +6521,7 @@ function convertClaudeConversationEntry(
   if (entry.type === "user") {
     const text = extractUserMessageText(content);
     if (text) {
-      timeline.push({
-        type: "user_message",
-        text,
-        ...(userMessageId ? { messageId: userMessageId } : {}),
-      });
+      timeline.push(historyUserMessage(entry, text, userMessageId));
     }
   }
 

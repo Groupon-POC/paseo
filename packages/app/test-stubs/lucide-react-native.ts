@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the icons the fork's sidebar, 0.13's plugin UI and the diff viewer's and the Usage card's browser tests reach.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the icons the fork's sidebar, 0.13's plugin UI and the diff viewer's, the Usage card's and the message origin's browser tests reach.
 import type { ComponentType } from "react";
 
 export type LucideIcon = ComponentType<{
@@ -10,6 +10,7 @@ export type LucideIcon = ComponentType<{
 const StubIcon: LucideIcon = () => null;
 
 export const Activity = StubIcon;
+export const AlarmClock = StubIcon;
 export const AlertTriangle = StubIcon;
 export const Archive = StubIcon;
 export const ArrowDown = StubIcon;

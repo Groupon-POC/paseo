@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): sendAgentMessage may name the prompt's author; a relay rollover reconnects at once, unannounced; archiving a workspace outwaits its worktree's removal. The reconnect back-off starts over only after a connection stayed up 30 s, so a server that drops each connection at once is retried ever more slowly (ENC-12144). The daemon's browser tabs: list, create, close, navigate, viewport, input, the frame stream (`browser.*`); a window hosting their pages (`browser.page_host.*`, `browser.page.*`).
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): sendAgentMessage may name the prompt's author and origin; a relay rollover reconnects at once, unannounced; archiving a workspace outwaits its worktree's removal. The reconnect back-off starts over only after a connection stayed up 30 s, so a server that drops each connection at once is retried ever more slowly (ENC-12144). The daemon's browser tabs: list, create, close, navigate, viewport, input, the frame stream (`browser.*`); a window hosting their pages (`browser.page_host.*`, `browser.page.*`).
 import {
   HOST_ROUTE_OPCODE,
   encodeHostRouteFrame,
@@ -159,6 +159,7 @@ import type {
   AgentProvider,
   AgentSessionConfig,
   UserMessageAuthor,
+  UserMessageOrigin,
 } from "@getpaseo/protocol/agent-types";
 import type {
   AgentConfigApply,
@@ -472,6 +473,8 @@ export interface SendMessageOptions {
   attachments?: SendAgentMessageRequest["attachments"];
   /** Groupon Desk: the person who wrote it; a daemon without authors ignores it. */
   author?: UserMessageAuthor;
+  /** Groupon Desk: what sent it (another agent, a schedule); a daemon without origins ignores it. */
+  origin?: UserMessageOrigin;
 }
 
 export interface AgentAttentionRequiredNotification {
@@ -3845,6 +3848,7 @@ export class DaemonClient {
       images: options.images,
       attachments: options.attachments,
       ...(options.author ? { author: options.author } : {}),
+      ...(options.origin ? { origin: options.origin } : {}),
     });
     const payload = await this.sendRequest({
       requestId,

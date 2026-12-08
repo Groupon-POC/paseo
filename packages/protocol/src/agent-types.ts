@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a user message names its author (who wrote it, on which device) when a shared workspace has more than one writer. A shell detail may carry its `description`.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a user message names its author (who wrote it, on which device) when a shared workspace has more than one writer, and its origin (the person, another agent, a schedule, a wake-up). A shell detail may carry its `description`.
 import type { AgentMessage } from "./agent-message.js";
 import type { AgentAttachment } from "./messages.js";
 
@@ -388,6 +388,25 @@ export interface UserMessageAuthor {
   device?: string;
 }
 
+/**
+ * Groupon Desk: what put a user message into the chat, recorded where the message is created (never
+ * read off its text). `kind` is one of {@link USER_MESSAGE_ORIGIN_KINDS}; it stays a plain string on
+ * the wire so a later kind does not break an older window, which shows an unknown kind as the
+ * person's own message.
+ */
+export interface UserMessageOrigin {
+  /** "person" | "agent" | "schedule" | "wakeup". */
+  kind: string;
+  /** The sender's title (agent) or the schedule's name. */
+  name?: string;
+  /** The sender's session or agent id, or the schedule's id. */
+  id?: string;
+}
+
+/** Groupon Desk: the origins the daemon sets today. */
+export const USER_MESSAGE_ORIGIN_KINDS = ["person", "agent", "schedule", "wakeup"] as const;
+export type UserMessageOriginKind = (typeof USER_MESSAGE_ORIGIN_KINDS)[number];
+
 export type AgentTimelineItem =
   | {
       type: "user_message";
@@ -396,6 +415,8 @@ export type AgentTimelineItem =
       clientMessageId?: string;
       /** Groupon Desk: the person who wrote it; absent on a message from before authors, or a client that sends none. */
       author?: UserMessageAuthor;
+      /** Groupon Desk: who or what sent it; absent means the person, as before origins. */
+      origin?: UserMessageOrigin;
     }
   | { type: "assistant_message"; text: string; messageId?: string }
   | { type: "reasoning"; text: string }

@@ -9,7 +9,7 @@ Paseo is a remote daemon that manages coding agents, terminals. Control it throu
 
 Call `list_hosts` to discover the calling daemon (`self`) and its registered destinations (`hosts`). Use a destination's `serverId` for tool calls; labels are display names.
 
-`create_workspace`, `list_workspaces`, `create_agent`, `send_agent_prompt`, `get_agent_status`, `get_agent_activity`, and `list_agents` accept `serverId`. Omit it for the calling daemon. Other MCP tools operate on the calling daemon.
+`create_workspace`, `list_workspaces`, `delete_workspace`, `purge_archived_workspaces`, `create_agent`, `send_agent_prompt`, `get_agent_status`, `get_agent_activity`, and `list_agents` accept `serverId`. Omit it for the calling daemon. Other MCP tools operate on the calling daemon.
 
 Keep an agent's `{ serverId, agentId }` together. For example, call `send_agent_prompt` with:
 
@@ -48,9 +48,13 @@ For a local daemon, `project create` defaults to the current directory and resol
 
 Choose `baseBranch` explicitly: `origin/main` selects the remote-tracking branch; `refs/heads/main` selects local main. Bare `main` prefers local main when it exists, otherwise origin/main. Paseo retains the resolved ref for workspace comparisons, even after rebasing the branch or changing its PR target.
 
-**`list_workspaces`** — list active workspaces, excluding background workspaces unless `includeBackground: true`.
+**`list_workspaces`** — list active workspaces, excluding background workspaces unless `includeBackground: true`. `includeArchived: true` adds `archivedWorkspaces`: archived records with `archivedAt`, `cwd` and `directoryExists`.
 
 **`archive_workspace`** — `{ workspaceId }`. Archives the workspace, its agents, and its terminals. Local directories remain; Paseo removes an owned worktree only after its final active workspace reference is archived.
+
+**`delete_workspace`** — `{ workspaceId, serverId? }`. Deletes one archived workspace record; refuses an active one (archive it first). Removes its Paseo worktree (`git worktree remove`, prune) when the directory still exists and no active workspace uses it; a local workspace's directory is never touched. `directoryKeptReason` says why a directory stayed.
+
+**`purge_archived_workspaces`** — `{ olderThanDays, projectId?, apply?, serverId? }`. Every archived record archived at least `olderThanDays` ago, as `delete_workspace` deletes it. A dry run unless `apply: true`.
 
 **`rename_workspace`** — `{ workspaceId, name }`. Rename workspace.
 

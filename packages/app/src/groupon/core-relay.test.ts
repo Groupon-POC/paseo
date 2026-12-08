@@ -3,10 +3,15 @@ import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket as WsClient, WebSocketServer } from "ws";
 import { Backoff } from "./core-backoff";
+import { CoreError } from "./core-client";
 import {
   CORE_RELAY_ROLLOVER_REASON,
   CORE_RELAY_STABLE_MS,
   CoreRelaySocket,
+  REFUSED_SESSION_HOLD_CAP_MS,
+  REFUSED_SESSION_HOLD_MS,
+  REFUSED_SESSIONS_MAX,
+  RefusedRelaySessions,
   coreRelayEndpoint,
   realtimeRelayProtocols,
   realtimeRelayTarget,
@@ -576,5 +581,113 @@ describe("withCoreRelay", () => {
     expect(base).toHaveBeenNthCalledWith(1, "ws://127.0.0.1:6870/ws", { protocols: ["x"] });
     await vi.waitFor(() => expect(make).toHaveBeenCalledTimes(1));
     expect(make).toHaveBeenCalledWith(TARGET.url, ["grpn-ws.v1", "ticket.v1.t.s"]);
+  });
+});
+
+describe("a session Core refused (ENC-14779)", () => {
+  const refusal = () => new CoreError("this relay session is not one of your Macs' sessions", 403);
+
+  /** One socket to the Mac, as Paseo's reconnect opens it: how it closed. */
+  function knock(
+    route: CoreRelayRoute,
+    refused: RefusedRelaySessions,
+  ): Promise<{ code: number; reason: string }> {
+    const socket = new CoreRelaySocket(
+      TARGET,
+      route,
+      (url, protocols) => new FakeUpstream(url, protocols),
+      new Backoff(),
+      refused,
+    );
+    return new Promise((resolve) =>
+      socket.addEventListener("close", (event) =>
+        resolve(event as { code: number; reason: string }),
+      ),
+    );
+  }
+
+  it("ends the session's next sockets here without asking Core until the hold passes, then asks again", async () => {
+    const clock = { now: 1_000_000 };
+    const refused = new RefusedRelaySessions({ now: () => clock.now });
+    const asked: RelayTicketRequest[] = [];
+    const route: CoreRelayRoute = {
+      coreUrl: CORE,
+      realtimeUrl: REALTIME,
+      relayTicket: async (request) => {
+        asked.push(request);
+        throw refusal();
+      },
+    };
+
+    expect(await knock(route, refused)).toMatchObject({
+      code: 1011,
+      reason: "No relay ticket from Core",
+    });
+    expect(await knock(route, refused)).toMatchObject({
+      code: 1011,
+      reason: "Relay session refused by Core",
+    });
+    expect(await knock(route, refused)).toMatchObject({ reason: "Relay session refused by Core" });
+    expect(asked).toHaveLength(1);
+
+    clock.now += REFUSED_SESSION_HOLD_MS;
+    await knock(route, refused);
+    expect(asked).toHaveLength(2);
+    expect(refused.heldMs("srv_mac")).toBe(2 * REFUSED_SESSION_HOLD_MS);
+  });
+
+  it("holds nothing for a refusal that is not Core's 403, and forgets a session once Core mints its ticket", async () => {
+    const clock = { now: 1_000_000 };
+    const refused = new RefusedRelaySessions({ now: () => clock.now });
+    const answers: (Error | string)[] = [
+      new CoreError("Core answered 503", 503),
+      new Error("Not signed in to Groupon."),
+      refusal(),
+      "v1.ticket-of-ada.sig",
+    ];
+    const route: CoreRelayRoute = {
+      coreUrl: CORE,
+      realtimeUrl: REALTIME,
+      relayTicket: async () => {
+        const answer = answers.shift() ?? new Error("no answer left");
+        if (answer instanceof Error) throw answer;
+        return answer;
+      },
+    };
+
+    await knock(route, refused);
+    await knock(route, refused);
+    expect(refused.heldMs("srv_mac")).toBe(0);
+
+    await knock(route, refused);
+    expect(refused.heldMs("srv_mac")).toBe(REFUSED_SESSION_HOLD_MS);
+
+    clock.now += REFUSED_SESSION_HOLD_MS;
+    const socket = new CoreRelaySocket(
+      TARGET,
+      route,
+      (url, protocols) => new FakeUpstream(url, protocols),
+      new Backoff(),
+      refused,
+    );
+    await vi.waitFor(() => expect(answers).toHaveLength(0));
+    expect(refused.heldMs("srv_mac")).toBe(0);
+    socket.close();
+  });
+
+  it("holds five minutes, twice as long for each refusal in a row up to an hour, at most REFUSED_SESSIONS_MAX sessions, and clears on a new sign-in", () => {
+    const refused = new RefusedRelaySessions({ now: () => 0 });
+
+    expect([1, 2, 3, 4, 5, 6].map(() => refused.refused("srv_mac") / 60_000)).toEqual([
+      5, 10, 20, 40, 60, 60,
+    ]);
+    expect(refused.heldMs("srv_mac")).toBe(REFUSED_SESSION_HOLD_CAP_MS);
+
+    for (let n = 0; n < REFUSED_SESSIONS_MAX; n += 1) refused.refused(`srv_${n}`);
+    expect(refused.heldMs("srv_mac")).toBe(0);
+    expect(refused.heldMs(`srv_${REFUSED_SESSIONS_MAX - 1}`)).toBe(REFUSED_SESSION_HOLD_MS);
+
+    refused.clear();
+    expect(refused.heldMs("srv_0")).toBe(0);
   });
 });

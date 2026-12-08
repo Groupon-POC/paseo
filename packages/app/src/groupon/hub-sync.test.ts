@@ -1,4 +1,4 @@
-// Added for Groupon Desk (fork of Paseo, Apache-2.0): a Mac on the hub becomes a host only when its offer opens, through the door or through Core; the list is read again on a schedule.
+// Added for Groupon Desk (fork of Paseo, Apache-2.0): a Mac on the hub becomes a host only when its offer opens, through the door or through Core; the list is read again on a schedule; a forgotten Mac's host goes.
 import { createCipheriv, hkdfSync, randomBytes } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -19,8 +19,15 @@ const upsertConnectionFromListen = vi.fn(
     serverId: "srv_test",
   }),
 );
+const savedHosts: { current: unknown[] } = { current: [] };
+const removeHost = vi.fn(async (_serverId: string) => undefined);
 vi.mock("@/runtime/host-runtime", () => ({
-  getHostRuntimeStore: () => ({ upsertTrustedOffer, upsertConnectionFromListen }),
+  getHostRuntimeStore: () => ({
+    upsertTrustedOffer,
+    upsertConnectionFromListen,
+    getHosts: () => savedHosts.current,
+    removeHost,
+  }),
   isHostRuntimeConnected: () => false,
   useHostRegistryStatus: () => "ready",
 }));
@@ -49,6 +56,7 @@ vi.mock("./local-daemon", async (importOriginal) => ({
 const {
   addMachine,
   createHubResync,
+  forgottenHostIds,
   HUB_EVENT_RESYNC_GAP_MS,
   relayForDevice,
   useHubMachinesStore,
@@ -418,5 +426,116 @@ describe("useHubMachinesStore.sync", () => {
     answer({ machines: [machine()] });
     await retry;
     expect(useHubMachinesStore.getState().error).toBeNull();
+  });
+});
+
+/** A saved host as Paseo keeps it: through a relay, or this Mac's own daemon directly. */
+function savedHost(serverId: string, via: "relay" | "direct" = "relay") {
+  return {
+    serverId,
+    label: serverId,
+    appearance: { color: null, icon: null },
+    lifecycle: {},
+    connections: [
+      via === "relay"
+        ? {
+            id: `relay:${serverId}`,
+            type: "relay" as const,
+            relayEndpoint: "127.0.0.1:6871",
+            daemonPublicKeyB64: "a2V5",
+          }
+        : { id: `direct:${serverId}`, type: "directTcp" as const, endpoint: "127.0.0.1:6767" },
+    ],
+    preferredConnectionId: null,
+    createdAt: "2026-12-01T00:00:00.000Z",
+    updatedAt: "2026-12-01T00:00:00.000Z",
+  };
+}
+
+function machineView(
+  state: "added" | "noOffer" | "sealedElsewhere" | "failed",
+  serverId: string | null,
+) {
+  return {
+    machine: machine(),
+    label: "Studio",
+    state,
+    serverId,
+    direct: null,
+    thisMac: false,
+    relay: null,
+    error: null,
+  };
+}
+
+describe("forgottenHostIds", () => {
+  it("names the relay host of a Mac the hub no longer lists", () => {
+    const hosts = [savedHost("srv_kept"), savedHost("srv_gone")];
+
+    expect(forgottenHostIds(hosts as never, [machineView("added", "srv_kept")])).toEqual([
+      "srv_gone",
+    ]);
+  });
+
+  it("keeps this Mac's own daemon, reached directly", () => {
+    const hosts = [savedHost("srv_kept"), savedHost("srv_local", "direct")];
+
+    expect(forgottenHostIds(hosts as never, [machineView("added", "srv_kept")])).toEqual([]);
+  });
+
+  it("keeps every host while a Mac's offer failed to open without naming its daemon", () => {
+    const hosts = [savedHost("srv_kept"), savedHost("srv_unknown")];
+
+    expect(
+      forgottenHostIds(hosts as never, [
+        machineView("added", "srv_kept"),
+        machineView("failed", null),
+      ]),
+    ).toEqual([]);
+  });
+
+  it("keeps the host of a Mac whose offer the runtime refused, by the offer's daemon", () => {
+    const hosts = [savedHost("srv_refused")];
+
+    expect(forgottenHostIds(hosts as never, [machineView("failed", "srv_refused")])).toEqual([]);
+  });
+
+  it("removes nothing when the hub lists no Mac at all", () => {
+    expect(forgottenHostIds([savedHost("srv_any")] as never, [])).toEqual([]);
+  });
+});
+
+describe("useHubMachinesStore.sync: a forgotten Mac", () => {
+  beforeEach(() => {
+    session.sealKey = sealKeyFromVaultKey(new Uint8Array(vaultKey));
+    fetchMachines.mockReset();
+    removeHost.mockClear();
+    useHubMachinesStore.setState({ machines: [], syncing: false, lastSyncAt: null, error: null });
+  });
+  afterEach(() => {
+    session.sealKey = null;
+    savedHosts.current = [];
+  });
+
+  it("removes the saved host of a Mac the hub forgot, and keeps the ones it still lists", async () => {
+    savedHosts.current = [savedHost("srv_test"), savedHost("srv_forgotten")];
+    fetchMachines.mockResolvedValue({ machines: [machine()] });
+
+    await useHubMachinesStore.getState().sync();
+
+    expect(removeHost).toHaveBeenCalledTimes(1);
+    expect(removeHost).toHaveBeenCalledWith("srv_forgotten");
+    expect(useHubMachinesStore.getState().machines.map((listed) => listed.serverId)).toEqual([
+      "srv_test",
+    ]);
+  });
+
+  it("removes nothing after a failed read", async () => {
+    savedHosts.current = [savedHost("srv_forgotten")];
+    fetchMachines.mockRejectedValue(new Error("hub down"));
+
+    await useHubMachinesStore.getState().sync();
+
+    expect(removeHost).not.toHaveBeenCalled();
   });
 });

@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): script tools name .groupon/desk.toml; the set_workspace_label tool labels a workspace as the sidebar's label menu does.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): script tools name .groupon/desk.toml; the set_workspace_label tool labels a workspace as the sidebar's label menu does; list_workspaces lists archived records, delete_workspace and purge_archived_workspaces delete them on any host.
 import type { FinishSubscriptions, FinishRegistration } from "../finish-subscriptions/index.js";
 import type { AgentMessageDelivery } from "../agent-messages/index.js";
 import {
@@ -10,6 +10,12 @@ import {
 } from "../host-operations/index.js";
 import { AgentDirectory } from "../directory.js";
 import { stat } from "node:fs/promises";
+import {
+  type ArchivedWorkspaceDeps,
+  deleteArchivedWorkspace,
+  listArchivedWorkspaces,
+  purgeArchivedWorkspaces,
+} from "../../../groupon/archived-workspaces.js";
 import { z } from "zod";
 import { ensureValidJson } from "../../json-utils.js";
 import type { Logger } from "pino";
@@ -139,7 +145,7 @@ export interface PaseoToolHostDependencies {
   listActiveWorkspaces?: ArchiveDependencies["listActiveWorkspaces"];
   archiveWorkspaceRecord?: ArchiveDependencies["archiveWorkspaceRecord"];
   emitWorkspaceUpdatesForWorkspaceIds?: ArchiveDependencies["emitWorkspaceUpdatesForWorkspaceIds"];
-  workspaceRegistry?: Pick<WorkspaceRegistry, "get" | "list" | "upsert">;
+  workspaceRegistry?: Pick<WorkspaceRegistry, "get" | "list" | "upsert" | "remove">;
   workspaceLabels?: Pick<WorkspaceLabelService, "setAssignment">;
   projectRegistry?: Pick<ProjectRegistry, "get" | "list">;
   createDirectoryWorkspace?: (
@@ -197,6 +203,28 @@ const WorkspaceAutomationSummarySchema = z.object({
   kind: z.enum(["directory", "local_checkout", "worktree"]),
   title: z.string().nullable(),
   background: z.boolean().optional(),
+});
+
+const ArchivedWorkspaceSummarySchema = z.object({
+  workspaceId: z.string(),
+  projectId: z.string(),
+  title: z.string(),
+  cwd: z.string(),
+  isolation: z.enum(["local", "worktree"]),
+  archivedAt: z.string(),
+  directoryExists: z.boolean(),
+});
+
+const PlannedWorkspaceDeletionSchema = ArchivedWorkspaceSummarySchema.extend({
+  directory: z.string(),
+  removesDirectory: z.boolean(),
+  directoryKeptReason: z
+    .enum(["missing", "local_workspace", "not_paseo_worktree", "used_by_active_workspace"])
+    .nullable(),
+});
+
+const DeletedWorkspaceSchema = PlannedWorkspaceDeletionSchema.extend({
+  removedRecord: z.literal(true),
 });
 
 function toWorkspaceAutomationSummary(workspace: PersistedWorkspaceRecord) {
@@ -712,6 +740,8 @@ function createToolCatalog(
     ["create_agent", "createAgent"],
     ["create_workspace", "createWorkspace"],
     ["list_workspaces", "listWorkspaces"],
+    ["delete_workspace", "deleteWorkspace"],
+    ["purge_archived_workspaces", "purgeArchivedWorkspaces"],
     ["send_agent_prompt", "sendPrompt"],
     ["get_agent_status", "getStatus"],
     ["get_agent_activity", "getActivity"],
@@ -730,6 +760,10 @@ function createToolCatalog(
       createWorkspace: (args, context) =>
         localHostOperations.get("create_workspace")!(args, context),
       listWorkspaces: (args, context) => localHostOperations.get("list_workspaces")!(args, context),
+      deleteWorkspace: (args, context) =>
+        localHostOperations.get("delete_workspace")!(args, context),
+      purgeArchivedWorkspaces: (args, context) =>
+        localHostOperations.get("purge_archived_workspaces")!(args, context),
       sendPrompt: (args, context) => localHostOperations.get("send_agent_prompt")!(args, context),
       getStatus: (args, context) => localHostOperations.get("get_agent_status")!(args, context),
       getActivity: (args, context) => localHostOperations.get("get_agent_activity")!(args, context),
@@ -1523,22 +1557,36 @@ function createToolCatalog(
     "list_workspaces",
     {
       title: "List workspaces",
-      description: "List active workspaces.",
-      inputSchema: { includeBackground: z.boolean().optional().default(false) },
-      outputSchema: { workspaces: z.array(WorkspaceAutomationSummarySchema) },
+      description:
+        "List active workspaces. With includeArchived: true, also lists archived workspace records in archivedWorkspaces (archivedAt, cwd, and directoryExists: whether the directory is still on disk), the candidates for delete_workspace and purge_archived_workspaces.",
+      inputSchema: {
+        includeBackground: z.boolean().optional().default(false),
+        includeArchived: z.boolean().optional().default(false),
+      },
+      outputSchema: {
+        workspaces: z.array(WorkspaceAutomationSummarySchema),
+        archivedWorkspaces: z.array(ArchivedWorkspaceSummarySchema).optional(),
+      },
     },
-    async ({ includeBackground = false }) => {
+    async ({ includeBackground = false, includeArchived = false }) => {
       if (!options.workspaceRegistry) {
         throw new Error("Workspace registry is not configured");
       }
-      const workspaces = (await options.workspaceRegistry.list())
+      const records = await options.workspaceRegistry.list();
+      const workspaces = records
         .filter(
           (workspace) => !workspace.archivedAt && (includeBackground || !workspace.background),
         )
         .map(toWorkspaceAutomationSummary);
+      const archivedWorkspaces = includeArchived
+        ? await listArchivedWorkspaces({ listWorkspaces: async () => records })
+        : undefined;
       return {
         content: [],
-        structuredContent: ensureValidJson({ workspaces }),
+        structuredContent: ensureValidJson({
+          workspaces,
+          ...(archivedWorkspaces ? { archivedWorkspaces } : {}),
+        }),
       };
     },
   );
@@ -1583,6 +1631,67 @@ function createToolCatalog(
           removedDirectory: result.removedDirectory,
         }),
       };
+    },
+  );
+
+  function archivedWorkspaceDeps(): ArchivedWorkspaceDeps {
+    const registry = options.workspaceRegistry;
+    if (!registry) {
+      throw new Error("Workspace registry is not configured");
+    }
+    return {
+      listWorkspaces: () => registry.list(),
+      removeWorkspaceRecord: (workspaceId) => registry.remove(workspaceId),
+      paseoHome: options.paseoHome,
+      worktreesRoot: options.worktreesRoot,
+      onWorktreeRemoved: (path) => {
+        options.workspaceGitService?.invalidateWorktrees();
+        options.github?.invalidate({ cwd: path });
+      },
+    };
+  }
+
+  registerTool(
+    "delete_workspace",
+    {
+      title: "Delete workspace",
+      description:
+        "Delete one archived workspace record for good. Refuses a workspace that is not archived: archive it first with archive_workspace, which stops its agents and terminals. When the record is a worktree workspace whose directory still exists under Paseo's worktrees root and no active workspace uses it, the worktree is removed as archiving removes it (git worktree remove, then prune). The directory of a local workspace (a person's own checkout or folder) is never touched: only its record goes. Find candidates with list_workspaces { includeArchived: true }. Returns what it removed; directoryKeptReason says why a directory stayed.",
+      inputSchema: { workspaceId: z.string().min(1) },
+      outputSchema: DeletedWorkspaceSchema.shape,
+    },
+    async ({ workspaceId }) => {
+      const deleted = await deleteArchivedWorkspace(archivedWorkspaceDeps(), workspaceId);
+      return { content: [], structuredContent: ensureValidJson(deleted) };
+    },
+  );
+
+  registerTool(
+    "purge_archived_workspaces",
+    {
+      title: "Purge archived workspaces",
+      description:
+        "Delete every archived workspace record archived at least olderThanDays days ago, on one host, optionally of one projectId. A dry run by default: it returns what would be deleted and deletes nothing; pass apply: true to delete. Each record goes as delete_workspace deletes it: active workspaces are never candidates, a Paseo worktree is removed only when no active workspace uses it, and a local workspace's directory is never touched. A record that fails is listed in failed and the rest continue.",
+      inputSchema: {
+        olderThanDays: z.number().int().min(0),
+        projectId: z.string().min(1).optional(),
+        apply: z.boolean().optional().default(false),
+      },
+      outputSchema: {
+        apply: z.boolean(),
+        olderThanDays: z.number(),
+        projectId: z.string().nullable(),
+        workspaces: z.array(PlannedWorkspaceDeletionSchema),
+        failed: z.array(z.object({ workspaceId: z.string(), error: z.string() })),
+      },
+    },
+    async ({ olderThanDays, projectId, apply = false }) => {
+      const result = await purgeArchivedWorkspaces(archivedWorkspaceDeps(), {
+        olderThanDays,
+        ...(projectId ? { projectId } : {}),
+        apply,
+      });
+      return { content: [], structuredContent: ensureValidJson(result) };
     },
   );
 

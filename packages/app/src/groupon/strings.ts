@@ -725,7 +725,8 @@ export const GROUPON_COMPUTERS = {
   loadAverage: (averages: string) => `load ${averages}`,
   seen: (ago: string) => `Offline, last seen ${ago}`,
   /** Online through the window's connection, but no fresh reading: just started, or a hand older than the readings. */
-  noLoad: "Online; no CPU and RAM reading yet (an older hand sends none: groupon update).",
+  noLoad:
+    "Online; no CPU and RAM reading yet: an older hand sends none (groupon update), and neither does one whose load sharing is off (Settings > What this Mac shares; on a Linux server ~/.config/groupon/sharing.json).",
   expand: (name: string) => `Show the load of ${name}`,
   collapse: (name: string) => `Hide the load of ${name}`,
   /** The heading folds the computers to one line, and unfolds them (owner, 2026-10-28). */

@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a person-facing text names Groupon Desk, not Paseo; the groupon-desk list-directory RPC, with the repository a checkout names. Browser host registration while the daemon hosts the browser. A window's heartbeat tells the browser broker which workspace it shows.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a person-facing text names Groupon Desk, not Paseo; the groupon-desk list-directory RPC; the groupon-desk archived-workspaces RPCs, with the repository a checkout names. Browser host registration while the daemon hosts the browser. A window's heartbeat tells the browser broker which workspace it shows.
 import {
   createWorkspaceRuntimeStore,
   type WorkspaceRuntimeStore,
@@ -44,7 +44,12 @@ import type { StoredAgentRecord } from "./agent/agent-storage.js";
 import type { AgentManagerEvent } from "./agent/agent-manager.js";
 import type { ProviderSnapshotManager } from "./agent/provider-snapshot-manager.js";
 import { WorkspaceLabelError, type WorkspaceLabelService } from "./workspace-labels/index.js";
-import { createPersistedProjectRecord } from "./workspace-registry.js";
+import {
+  createPersistedProjectRecord,
+  createPersistedWorkspaceRecord,
+  FileBackedWorkspaceRegistry,
+  type WorkspaceRegistry,
+} from "./workspace-registry.js";
 import { deriveProjectKey } from "./project-key.js";
 import type { SessionOptions } from "./session.js";
 import type { SessionInboundMessage, SessionOutboundMessage } from "./messages.js";
@@ -330,7 +335,7 @@ interface SessionForTestOptions {
     getWorkspaceGitMetadata?: ReturnType<typeof vi.fn>;
     getProjectSlug?: ReturnType<typeof vi.fn>;
   };
-  workspaceRegistry?: { get: ReturnType<typeof vi.fn> };
+  workspaceRegistry?: { get: ReturnType<typeof vi.fn> } | WorkspaceRegistry;
   projectRegistry?: Partial<SessionOptions["projectRegistry"]>;
   terminalManager?: SessionOptions["terminalManager"];
   serviceProxy?: SessionOptions["serviceProxy"];
@@ -509,6 +514,73 @@ test("routes host-scoped agent skills requests through the daemon owner", async 
     type: "agent.skills.save_selection.response",
     payload: { requestId: "save-skills", ...status, confirmationRequired: null },
   });
+});
+
+test("answers the archived-workspaces RPCs another host's MCP tools call: list, refuse an active one, delete", async () => {
+  const paseoHome = realpathSync(mkdtempSync(join(tmpdir(), "session-archived-workspaces-")));
+  try {
+    const workspaceRegistry = new FileBackedWorkspaceRegistry(
+      join(paseoHome, "projects", "workspaces.json"),
+      pino({ level: "silent" }),
+    );
+    for (const workspaceId of ["wks_old", "wks_live"]) {
+      await workspaceRegistry.upsert(
+        createPersistedWorkspaceRecord({
+          workspaceId,
+          projectId: "proj_1",
+          cwd: join(paseoHome, "gone", workspaceId),
+          kind: "directory",
+          displayName: workspaceId,
+          createdAt: "2026-10-01T09:00:00.000Z",
+          updatedAt: "2026-10-01T09:00:00.000Z",
+        }),
+      );
+    }
+    await workspaceRegistry.archive("wks_old", "2026-10-02T09:00:00.000Z");
+    const messages: SessionOutboundMessage[] = [];
+    const session = createSessionForTest({ messages, paseoHome, workspaceRegistry });
+    const invoke = (requestId: string, method: string, input: unknown) =>
+      session.handleMessage({
+        type: "plugin.rpc.invoke.request",
+        requestId,
+        pluginId: "groupon-desk",
+        method,
+        input,
+      });
+
+    await invoke("list", "groupon-desk.archived-workspaces.list", {});
+    await invoke("refuse", "groupon-desk.archived-workspaces.delete", { workspaceId: "wks_live" });
+    await invoke("delete", "groupon-desk.archived-workspaces.delete", { workspaceId: "wks_old" });
+
+    const byRequest = (requestId: string) =>
+      messages.find(
+        (message) =>
+          message.type === "plugin.rpc.invoke.response" && message.payload.requestId === requestId,
+      );
+    expect(byRequest("list")).toMatchObject({
+      payload: { output: { workspaces: [{ workspaceId: "wks_old", directoryExists: false }] } },
+    });
+    expect(messages).toContainEqual({
+      type: "rpc_error",
+      payload: {
+        requestId: "refuse",
+        requestType: "plugin.rpc.invoke.request",
+        error:
+          "Request failed: Workspace wks_live is not archived; archive it first with archive_workspace",
+        code: "handler_error",
+      },
+    });
+    expect(byRequest("delete")).toMatchObject({
+      payload: {
+        output: { workspaceId: "wks_old", removedRecord: true, removesDirectory: false },
+      },
+    });
+    expect((await workspaceRegistry.list()).map((record) => record.workspaceId)).toEqual([
+      "wks_live",
+    ]);
+  } finally {
+    rmSync(paseoHome, { recursive: true, force: true });
+  }
 });
 
 test("answers Groupon Desk's list-directory itself, under the home folder only", async () => {

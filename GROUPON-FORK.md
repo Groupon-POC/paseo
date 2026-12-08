@@ -17,7 +17,7 @@ comment are listed here instead (Apache-2.0, section 4(b)):
 | `packages/server/package.json`, `packages/app/package.json` (development), `package-lock.json`                                                                                                         | `smol-toml`: the daemon reads and writes a project's config in `.groupon/desk.toml`; the app's end-to-end helpers write it                                                                                                                                                                                            |
 | `packages/server/package.json`, `package-lock.json`                                                                                                                                                    | `playwright-core` 1.58.2 (the root's installed version): the daemon's own browser for a workspace's browser tabs, section "A browser tab lives on the hand"                                                                                                                                                           |
 | `paseo.json` (removed)                                                                                                                                                                                 | This repository's own worktree setup and scripts moved to `.groupon/desk.toml`                                                                                                                                                                                                                                        |
-| `public-docs/mcp.md`, `skills/paseo/SKILL.md`                                                                                                                                                          | The `set_workspace_label` tool is listed (see the section on an agent labelling its chat)                                                                                                                                                                                                                             |
+| `public-docs/mcp.md`, `skills/paseo/SKILL.md`                                                                                                                                                          | The `set_workspace_label` tool is listed (see the section on an agent labelling its chat); `delete_workspace`, `purge_archived_workspaces` and `list_workspaces { includeArchived }` (see the section on deleting archived workspaces)                                                                                |
 | `packages/desktop/package.json`                                                                                                                                                                        | `productName` Groupon Desk Work                                                                                                                                                                                                                                                                                       |
 | `packages/app/eas.json`                                                                                                                                                                                | Paseo's App Store Connect id removed                                                                                                                                                                                                                                                                                  |
 | `packages/app/public/manifest.json`                                                                                                                                                                    | The web app's name, short name Desk, description and icons (any and maskable)                                                                                                                                                                                                                                         |
@@ -71,7 +71,10 @@ Paseo's code for these stays, so a rebase onto a new tag stays small; only the w
   its disk image (`GROUPON_DESK_DOWNLOAD_URL`). The hub is re-read every 15 s on that screen, and for the
   whole window (`groupon/hub-sync.tsx`, so Your Macs and the `On <Mac>` picker never need a restart) every
   30 s while it is in the foreground, at once when it regains focus or visibility, and when a hub
-  Mac's connection comes online or drops; a failed read keeps the last list and its error line. Each hub Mac's
+  Mac's connection comes online or drops; a failed read keeps the last list and its error line. A Mac the hub no
+  longer names (forgotten on the hub: sold, wiped, a test server gone) loses its saved host after the read, and with it
+  its workspaces in the sidebar (`forgottenHostIds`): only a host reached through a relay alone, and nothing while a
+  Mac's offer failed to open or the hub lists no Mac. Each hub Mac's
   relay offer arrives sealed under the person's relay key; since Paseo 0.13 a relay connection must
   carry the daemon's password, so the hand seals the offer and the password together and
   `groupon/sealed-pairing.ts` opens both (an offer an older hand sealed alone still opens, without a
@@ -1047,6 +1050,25 @@ as this move carries them out (a second ask of a move already waiting answers th
 on that echo, so a daemon older than the follow-up, which answers the workspace alone, never has a
 dropped message promised.
 
+## An agent deletes archived workspaces, on any host
+
+Archiving keeps a workspace's record in `workspaces.json` for good, so an archived pile could only be
+cleaned in the window, Mac by Mac. Three MCP tools clean it from one place
+(`packages/server/src/groupon/archived-workspaces.ts`): `list_workspaces { includeArchived: true }`
+lists archived records with whether their directory is still on disk, `delete_workspace` deletes
+one record, and `purge_archived_workspaces` deletes every record older than `olderThanDays` (of one
+project when `projectId` is given), as a dry run unless `apply: true`. All three take `serverId`:
+another host runs them through the groupon-desk RPCs `groupon-desk.archived-workspaces.list`,
+`.delete` and `.purge`, so a host on an older daemon answers "Unknown Groupon Desk method".
+
+An active workspace is refused (archive it first: archiving stops its agents and terminals). A
+directory is removed only when the record is a worktree workspace, the directory still exists under
+Paseo's worktrees root, and no active record uses it; then it goes the way archiving removes it
+(`git worktree remove --force`, the directory, `git worktree prune`). A local checkout or folder is a
+person's own: its record goes, the directory stays. The directory goes before the record, so a failed
+removal keeps the record and nothing is left on disk without one. The workspace's archived chats
+stay in the archive.
+
 ## An agent labels its chat
 
 An agent puts its own chat under a sidebar label with the MCP tool `set_workspace_label`
@@ -1369,7 +1391,12 @@ attempt n waits `random() * min(60 s, 1 s * 2^n)`, at least a `Retry-After`, at 
 - The relay stream (`core-relay.ts`): each stream URL waits its back-off before it asks Core again.
   Every end counts as a failure, and a stream that stayed up 30 s starts the count over first, so a
   rollover or a redeploy reopens within a jittered second and a Core that refuses every stream is
-  asked up to a minute apart. A close Paseo asked for on an open stream counts for nothing.
+  asked up to a minute apart. A close Paseo asked for on an open stream counts for nothing. A Mac's
+  session Core refused with 403 (no Mac of the person's holds it, or its seat is revoked) is not asked
+  about again for five minutes, twice as long after each refusal in a row, up to an hour; its sockets
+  end here meanwhile (`RefusedRelaySessions`, ENC-14779: this window asked for one such session
+  every 30 to 120 s on 8 December 2026). A ticket Core mints for it, a new sign-in or a sign-out
+  ends the hold.
 
 ## A browser tab lives on the hand, and every window sees the same one
 

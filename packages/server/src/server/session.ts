@@ -311,6 +311,14 @@ import {
 } from "../groupon/train-archived.js";
 import { LIST_DIRECTORY_METHOD, listDirectory } from "../groupon/list-directory.js";
 import {
+  ARCHIVED_WORKSPACES_RPC,
+  type ArchivedWorkspaceDeps,
+  deleteArchivedWorkspace,
+  listArchivedWorkspaces,
+  purgeArchivedWorkspaces,
+  purgeInputOf,
+} from "../groupon/archived-workspaces.js";
+import {
   CHATS_PROJECT_NAME,
   ChatClassificationSchema,
   GROUPON_CHATS_RPC,
@@ -2906,7 +2914,8 @@ export class Session {
     const answer =
       msg.method === MCP_TOOL_TITLES_RPC
         ? mcpToolTitlesAnswer()
-        : this.invokeGrouponDeskRpc(msg.method, msg.input);
+        : (this.invokeArchivedWorkspacesRpc(msg.method, msg.input) ??
+          this.invokeGrouponDeskRpc(msg.method, msg.input));
     return answer.then((output) => {
       this.emit({
         type: "plugin.rpc.invoke.response",
@@ -3037,6 +3046,46 @@ export class Session {
       );
     }
     throw new Error(`Unknown Groupon Desk method: ${method}`);
+  }
+
+  /** The archived-workspace clean-up another host's MCP tools run here; undefined for another method. */
+  private invokeArchivedWorkspacesRpc(
+    method: string,
+    input: unknown,
+  ): Promise<unknown> | undefined {
+    if (method === ARCHIVED_WORKSPACES_RPC.list) {
+      return listArchivedWorkspaces(this.archivedWorkspaceDeps()).then((workspaces) => ({
+        workspaces,
+      }));
+    }
+    if (method === ARCHIVED_WORKSPACES_RPC.delete) {
+      return Promise.resolve().then(() =>
+        deleteArchivedWorkspace(
+          this.archivedWorkspaceDeps(),
+          requiredGrouponRpcString(input, "workspaceId"),
+        ),
+      );
+    }
+    if (method === ARCHIVED_WORKSPACES_RPC.purge) {
+      return Promise.resolve().then(() =>
+        purgeArchivedWorkspaces(this.archivedWorkspaceDeps(), purgeInputOf(input)),
+      );
+    }
+    return undefined;
+  }
+
+  /** What the archived-workspace clean-up of the MCP tools reads and changes on this host. */
+  private archivedWorkspaceDeps(): ArchivedWorkspaceDeps {
+    return {
+      listWorkspaces: () => this.workspaceRegistry.list(),
+      removeWorkspaceRecord: (workspaceId) => this.workspaceRegistry.remove(workspaceId),
+      paseoHome: this.paseoHome,
+      worktreesRoot: this.worktreesRoot,
+      onWorktreeRemoved: (path) => {
+        this.workspaceGitService.invalidateWorktrees();
+        this.github.invalidate({ cwd: path });
+      },
+    };
   }
 
   /**

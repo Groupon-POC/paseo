@@ -1373,7 +1373,12 @@ attempt n waits `random() * min(60 s, 1 s * 2^n)`, at least a `Retry-After`, at 
 - The relay stream (`core-relay.ts`): each stream URL waits its back-off before it asks Core again.
   Every end counts as a failure, and a stream that stayed up 30 s starts the count over first, so a
   rollover or a redeploy reopens within a jittered second and a Core that refuses every stream is
-  asked up to a minute apart. A close Paseo asked for on an open stream counts for nothing.
+  asked up to a minute apart. A close Paseo asked for on an open stream counts for nothing. A Mac's
+  session Core refused with 403 (no Mac of the person's holds it, or its seat is revoked) is not asked
+  about again for five minutes, twice as long after each refusal in a row, up to an hour; its sockets
+  end here meanwhile (`RefusedRelaySessions`, ENC-14779: this window asked for one such session
+  every 30 to 120 s on 8 December 2026). A ticket Core mints for it, a new sign-in or a sign-out
+  ends the hold.
 
 ## A browser tab lives on the hand, and every window sees the same one
 

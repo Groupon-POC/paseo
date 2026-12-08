@@ -12,7 +12,11 @@ vi.mock("./secure-storage", () => ({
     secrets.delete(key);
   },
 }));
-vi.mock("./core-relay", () => ({ setCoreRelayRoute: vi.fn() }));
+const clearRefusedRelaySessions = vi.fn();
+vi.mock("./core-relay", () => ({
+  setCoreRelayRoute: vi.fn(),
+  refusedRelaySessions: { clear: clearRefusedRelaySessions },
+}));
 
 const { recoverStartupMacSignIn } = await import("./startup-sign-in");
 
@@ -196,6 +200,8 @@ describe("the desktop window and this Mac's sign-in", () => {
     // The bridge can only read; sign-out made no call to Core and none to the bridge.
     expect(readDeskSession).toHaveBeenCalledTimes(1);
     expect(fetchMock).not.toHaveBeenCalled();
+    // A relay session Core refused the person signing out is not held for the next one (ENC-14779).
+    expect(clearRefusedRelaySessions).toHaveBeenCalled();
     expect(Object.keys((window as { grouponDesk: object }).grouponDesk)).toEqual([
       "readDeskSession",
       "readDeskVaultKey",

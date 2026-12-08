@@ -59,7 +59,7 @@ import {
   type DeskIdentity,
   type Pbkdf2Engine,
 } from "./crypto";
-import { CORE_RELAY_TICKET_PATH, setCoreRelayRoute } from "./core-relay";
+import { CORE_RELAY_TICKET_PATH, refusedRelaySessions, setCoreRelayRoute } from "./core-relay";
 import {
   defaultEnvironmentId,
   environmentById,
@@ -517,10 +517,11 @@ export async function grouponRequest<T>(path: string): Promise<T> {
  */
 const endpointBackoffs = new Map<string, { backoff: Backoff; trying: boolean }>();
 
-/** A new sign-in, or a sign-out, starts with no back-off left from the session before. */
+/** A new sign-in, or a sign-out, starts with no back-off, and no refused relay session, left from the session before. */
 function forgetCoreBackoff(): void {
   refreshBackoff.succeed();
   endpointBackoffs.clear();
+  refusedRelaySessions.clear();
 }
 
 /** A call to the signed-in person's Core with a body, with one refresh and retry on a 401. */

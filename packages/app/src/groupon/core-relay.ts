@@ -37,6 +37,12 @@
  *   slowly, up to a minute apart. The wait sits under Paseo's own reconnect timer (1.5 s doubling
  *   to 30 s, no jitter), which this socket cannot see; a close Paseo asked for on an open socket
  *   counts for nothing
+ * - `RefusedRelaySessions`: a Mac's session Core refused a ticket for with 403 (no Mac of the
+ *   person's holds it, or its seat is revoked) ends its sockets here, without asking Core, five
+ *   minutes after the first refusal and twice as long after each one in a row, up to an hour; a
+ *   ticket Core mints for it ends the hold, and so does a new sign-in or a sign-out (ENC-14779,
+ *   2026-12-08: this window and a hand asked Core for two sessions no Mac held 640 times a day,
+ *   46 percent of Core's errors). The hand's relay door holds them the same way
  *
  * Constraints:
  * - Never reads a frame: they are Paseo's end-to-end boxes between this client and the daemon;
@@ -72,6 +78,15 @@ export const CORE_RELAY_ROLLOVER_REASON = "Relay rolled over";
  */
 export const CORE_RELAY_STABLE_MS = 30_000;
 const NO_TICKET_REASON = "No relay ticket from Core";
+const SESSION_REFUSED_REASON = "Relay session refused by Core";
+/** The first hold of a session Core refused: no ticket is asked for it this long. */
+export const REFUSED_SESSION_HOLD_MS = 5 * 60_000;
+/** The longest hold: a session refused again and again is still asked about once an hour. */
+export const REFUSED_SESSION_HOLD_CAP_MS = 60 * 60_000;
+/** The most sessions held at once; past it the one refused longest ago is asked about again. */
+export const REFUSED_SESSIONS_MAX = 64;
+/** Core's answer for a session that is not one of the person's Macs or whose seat is revoked. */
+const SESSION_REFUSED_STATUS = 403;
 const NO_SOCKET_REASON = "Relay socket could not open";
 const ABNORMAL_CLOSE = 1006;
 /** A ticket as core-lib signs it (`v1.<payload>.<signature>`, base64url): a subprotocol token. */
@@ -120,6 +135,60 @@ export function coreRelayBackoff(socketUrl: string): Backoff {
     relayBackoffs.set(socketUrl, backoff);
   }
   return backoff;
+}
+
+/**
+ * The sessions Core refused a relay ticket for, by `serverId`, each until when this window ends
+ * their sockets itself. Core's refusal does not change on its own, so asking again on Paseo's
+ * reconnect schedule only fills Core's error log.
+ */
+export class RefusedRelaySessions {
+  readonly #now: () => number;
+  readonly #held = new Map<string, { until: number; refusals: number }>();
+
+  constructor({ now = () => Date.now() }: { now?: () => number } = {}) {
+    this.#now = now;
+  }
+
+  /** How long a ticket for this session is still not asked for; 0 when it may be asked now. */
+  heldMs(serverId: string): number {
+    const entry = this.#held.get(serverId);
+    return entry === undefined ? 0 : Math.max(0, entry.until - this.#now());
+  }
+
+  /** Core refused this session: how long it is now held, longer for each refusal in a row. */
+  refused(serverId: string): number {
+    const refusals = (this.#held.get(serverId)?.refusals ?? 0) + 1;
+    const hold = Math.min(
+      REFUSED_SESSION_HOLD_CAP_MS,
+      REFUSED_SESSION_HOLD_MS * 2 ** Math.min(refusals - 1, 30),
+    );
+    // Re-inserted, so the Map's order is the order of the latest refusals and the oldest goes first.
+    this.#held.delete(serverId);
+    this.#held.set(serverId, { until: this.#now() + hold, refusals });
+    const oldest = this.#held.keys().next().value;
+    if (this.#held.size > REFUSED_SESSIONS_MAX && oldest !== undefined) this.#held.delete(oldest);
+    return hold;
+  }
+
+  /** Core minted a ticket for this session: it is one of the person's again. */
+  taken(serverId: string): void {
+    this.#held.delete(serverId);
+  }
+
+  /** A new sign-in or a sign-out: another person's Macs, or none, so nothing held carries over. */
+  clear(): void {
+    this.#held.clear();
+  }
+}
+
+/** The sessions this window holds, shared by every socket it opens. */
+export const refusedRelaySessions = new RefusedRelaySessions();
+
+/** Whether a failed ticket call is Core's refusal of the session itself (403), read off the error's shape. */
+function isSessionRefusal(error: unknown): boolean {
+  if (typeof error !== "object" || error === null || !("status" in error)) return false;
+  return (error as { status?: unknown }).status === SESSION_REFUSED_STATUS;
 }
 
 /** Core's address as a Paseo relay endpoint; null for an address that is not http(s). */
@@ -286,14 +355,17 @@ export class CoreRelaySocket implements WebSocketLike {
   /** Paseo closed this socket after the relay socket had opened: not the relay's failure. */
   #closedByClient = false;
   readonly #backoff: Backoff;
+  readonly #refused: RefusedRelaySessions;
 
   constructor(
     target: RealtimeRelayTarget,
     route: CoreRelayRoute,
     makeUpstream: MakeCoreUpstream = globalUpstream,
     backoff: Backoff = coreRelayBackoff(target.url),
+    refused: RefusedRelaySessions = refusedRelaySessions,
   ) {
     this.#backoff = backoff;
+    this.#refused = refused;
     void this.#open(target, route, makeUpstream);
   }
 
@@ -332,12 +404,20 @@ export class CoreRelaySocket implements WebSocketLike {
   ): Promise<void> {
     await this.#waitForBackoff();
     if (this.readyState !== CONNECTING) return;
+    const { serverId } = target.ticketRequest;
+    if (this.#refused.heldMs(serverId) > 0) {
+      // Core refused this session a moment ago and would again: ended here, Core is not asked.
+      this.#fail(SESSION_REFUSED_REASON);
+      return;
+    }
     let ticket: unknown;
     try {
       ticket = await route.relayTicket(target.ticketRequest);
-    } catch {
+    } catch (error) {
+      if (isSessionRefusal(error)) this.#refused.refused(serverId);
       ticket = null;
     }
+    if (typeof ticket === "string") this.#refused.taken(serverId);
     if (this.readyState !== CONNECTING) return;
     if (typeof ticket !== "string" || !TICKET_PATTERN.test(ticket)) {
       this.#fail(NO_TICKET_REASON);

@@ -1,3 +1,4 @@
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a demand refresh that a subscription release overtakes neither satisfies demand nor stands in for a new one; it runs again.
 import type { OwnedSubscription } from "@getpaseo/client";
 import type {
   DaemonClient,
@@ -161,6 +162,9 @@ export class DirectorySync {
   private readonly scriptStatusDemand = new Map<object, string>();
   private demandRefresh: Promise<void> | null = null;
   private satisfiedDemandSource: DirectorySourceToken | null = null;
+  // Bumped by every releaseSubscriptions: a demand refresh begun before a release built
+  // subscriptions that are gone, so it must not satisfy the source and must run again.
+  private subscriptionReleases = 0;
   private cursors: DirectoryCheckpoint = {};
 
   constructor(
@@ -273,6 +277,7 @@ export class DirectorySync {
     this.workspaceSubscription = null;
     this.eventSubscription = null;
     this.satisfiedDemandSource = null;
+    this.subscriptionReleases += 1;
     if (!this.wantsScriptStatus()) this.releaseScriptStatusEvents();
   }
 
@@ -369,6 +374,7 @@ export class DirectorySync {
     ) {
       return Promise.resolve();
     }
+    const releases = this.subscriptionReleases;
     const refresh =
       this.fullDemandSources.size > 0
         ? this.refreshAll()
@@ -378,7 +384,7 @@ export class DirectorySync {
           ]).then(() => undefined);
     this.demandRefresh = refresh
       .then(() => {
-        this.satisfiedDemandSource = source;
+        if (releases === this.subscriptionReleases) this.satisfiedDemandSource = source;
         return undefined;
       })
       .finally(() => {
@@ -387,7 +393,8 @@ export class DirectorySync {
         if (
           this.hasDemand() &&
           (current.clientGeneration !== source.clientGeneration ||
-            current.connectionEpoch !== source.connectionEpoch)
+            current.connectionEpoch !== source.connectionEpoch ||
+            releases !== this.subscriptionReleases)
         ) {
           void this.requestDemandRefresh().catch(() => undefined);
         }

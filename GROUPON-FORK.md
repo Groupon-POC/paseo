@@ -1451,6 +1451,24 @@ attempt n waits `random() * min(60 s, 1 s * 2^n)`, at least a `Retry-After`, at 
   after the person unlocked it, under "not connected, reconnecting…", because Paseo's client already
   counts a waiting stream as connecting and does not open another. Refused sessions stay held.
 
+## The directory stays live when its demand blinks during the first load
+
+Every screen that shows a host's directory holds a demand on it (the sidebar, projects, the agent
+route), and a React commit runs every effect cleanup before every setup: when the host list
+changes, the demand drops to zero and returns in one commit. At zero the directory releases its
+subscriptions (agents, workspaces, `project.update`, script status); at the return it asked for a
+refresh, but a refresh still loading stood in for it. That refresh had built the subscriptions
+just released, so it either failed on the released snapshot or finished and marked the connection
+satisfied, and nothing subscribed again until the connection changed. Measured on 2026-12-09: a
+work window connected at 07:55 UTC never listed four workspaces the hand created at 08:32 to
+08:38, and opening one showed "This workspace is not archived, but it is unavailable from the
+host" until the daemon restarted at 09:24.
+
+A release now counts (`packages/app/src/runtime/directory-sync/index.ts`,
+`subscriptionReleases`): a demand refresh begun before a release does not mark the connection
+satisfied, and when it settles with demand present it runs again (test: "stays live when demand
+is released and re-acquired while the first refresh loads").
+
 ## A browser tab lives on the hand, and every window sees the same one
 
 A workspace's Browser tab was an Electron webview inside one window with that window's profile

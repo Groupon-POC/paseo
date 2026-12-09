@@ -664,6 +664,11 @@ A phone's header floats over the content and carries the status bar's inset itse
 that a workspace's computer is not connected floats below it on an opaque card instead of sitting in
 flow under the clock (`screens/workspace/workspace-screen.tsx`, `WorkspaceComputerNotice`).
 
+The home page named each Mac the window could not reach with the transport's own error, in red
+("The operation couldn't be completed. Socket is not connected"), on every network change of a
+phone. It now says "<Mac> is not connected, reconnecting…" in the warning colour; a wide window keeps
+the transport's reason under it, small and muted (`screens/open-project-screen.tsx`, `HostError`).
+
 ## The vault opens in a moment on iOS
 
 Hermes has no WebCrypto, and the pure-JS PBKDF2 needed about 80 s for the vault's 600,000 rounds on

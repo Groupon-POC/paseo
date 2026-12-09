@@ -743,6 +743,8 @@ export const GROUPON_COMPUTERS = {
  */
 export const GROUPON_COMPUTER_NOTICE = {
   title: (name: string) => `${name} is not connected`,
+  /** The home page's line for a Mac the window cannot reach (`screens/open-project-screen.tsx`). */
+  homeLine: (name: string) => `${name} is not connected, reconnecting…`,
   description: (name: string) =>
     `This workspace runs on ${name}, which is not connected to Groupon Desk right now: it may be asleep, offline, or Groupon Desk is not running on it. It reconnects by itself; to keep working now, start a new workspace on a connected computer.`,
 } as const;

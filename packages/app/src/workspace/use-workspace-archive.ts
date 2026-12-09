@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a dirty worktree's archive warning counts its uncommitted lines (`groupon/uncommitted-stat.ts`), not the branch's diff against its base.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a dirty worktree's archive warning counts its uncommitted lines (`groupon/uncommitted-stat.ts`), not the branch's diff against its base; a workspace on a host the window cannot reach is archived at once, locally and on the hub (`groupon/unreachable-host.ts`).
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
@@ -13,6 +13,7 @@ import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import { archiveWorkspaceOptimistically } from "@/workspace/workspace-archive";
 import { readUncommittedStat } from "@/groupon/uncommitted-stat";
+import { archiveUnreachedOnHub, isHostReachable } from "@/groupon/unreachable-host";
 
 export function purgeArchivedWorkspaceState(input: {
   serverId: string;
@@ -58,11 +59,8 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
   const toast = useToast();
 
   const archiveWorkspaceRecord = useCallback(async () => {
-    const client = getHostRuntimeStore().getClient(serverId);
-    if (!client) {
-      toast.error(t("sidebar.workspace.toasts.hostDisconnected"));
-      return;
-    }
+    // A host the window is not connected to is never asked: the row leaves at once and the hub archives it.
+    const client = isHostReachable(serverId) ? getHostRuntimeStore().getClient(serverId) : null;
     onSetHiding?.(true);
     try {
       onArchiveStarted();
@@ -72,6 +70,7 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
           serverId,
           workspaceId,
         },
+        archiveUnreached: archiveUnreachedOnHub,
       });
       purgeArchivedWorkspaceState({ serverId, workspaceId });
     } catch (error) {
@@ -86,7 +85,10 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
   const archive = useCallback(() => {
     void (async () => {
       if (workspaceKind === "worktree") {
-        const client = isDirty === true ? getHostRuntimeStore().getClient(serverId) : null;
+        const client =
+          isDirty === true && isHostReachable(serverId)
+            ? getHostRuntimeStore().getClient(serverId)
+            : null;
         const confirmed = await confirmRiskyWorktreeArchive(
           {
             workspaceName: name,

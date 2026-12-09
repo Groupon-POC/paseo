@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a demand refresh that a subscription release overtakes neither satisfies demand nor stands in for a new one; it runs again.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): `removeProject` takes a project out of the replica on the window's word, for a host the window cannot reach; a demand refresh that a subscription release overtakes neither satisfies demand nor stands in for a new one; it runs again.
 import type { OwnedSubscription } from "@getpaseo/client";
 import type {
   DaemonClient,
@@ -693,6 +693,11 @@ export class DirectorySync {
 
   removeWorkspace(workspaceId: string): void {
     const mutations = this.workspaces.removeWorkspaceSnapshot(workspaceId);
+    this.checkpoints?.commitDirectoryMutations(this.serverId, mutations);
+  }
+
+  removeProject(projectId: string): void {
+    const mutations = this.workspaces.removeProjectSnapshot(projectId);
     this.checkpoints?.commitDirectoryMutations(this.serverId, mutations);
   }
 

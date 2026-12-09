@@ -1,3 +1,4 @@
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a project leaves the replica on the window's word too (`removeProjectSnapshot`), for a host the window cannot reach.
 import equal from "fast-deep-equal";
 import type {
   ScriptStatusUpdateMessage,
@@ -100,6 +101,22 @@ export class WorkspaceDirectoryReplica {
     return [{ kind: "workspace", type: "delete", id: workspaceId }];
   }
 
+  /** The project and its workspaces leave the replica, as when the daemon removes the project. */
+  removeProjectSnapshot(projectId: string): DirectoryReplicaMutation[] {
+    const mutations: DirectoryReplicaMutation[] = [
+      { kind: "project", type: "delete", id: projectId },
+    ];
+    this.projects.delete(projectId);
+    useSessionStore.getState().removeProject(this.serverId, projectId);
+    // A copy: deleteWorkspace removes each id from this very set while the loop walks it.
+    const workspaceIds = Array.from(this.workspaceIdsByProject.get(projectId) ?? []);
+    for (const workspaceId of workspaceIds) {
+      this.deleteWorkspace(workspaceId);
+      mutations.push({ kind: "workspace", type: "delete", id: workspaceId });
+    }
+    return mutations;
+  }
+
   private replace(snapshot: WorkspaceDirectorySnapshot): void {
     const workspaces = new Map<string, WorkspaceDescriptor>();
     for (const [workspaceId, workspace] of snapshot.workspaces) {
@@ -133,18 +150,7 @@ export class WorkspaceDirectoryReplica {
   private applyProjectDelta(
     delta: Extract<SessionOutboundMessage, { type: "project.update" }>["payload"],
   ): DirectoryReplicaMutation[] {
-    if (delta.kind === "remove") {
-      const mutations: DirectoryReplicaMutation[] = [
-        { kind: "project", type: "delete", id: delta.projectId },
-      ];
-      this.projects.delete(delta.projectId);
-      useSessionStore.getState().removeProject(this.serverId, delta.projectId);
-      for (const workspaceId of this.workspaceIdsByProject.get(delta.projectId) ?? []) {
-        this.deleteWorkspace(workspaceId);
-        mutations.push({ kind: "workspace", type: "delete", id: workspaceId });
-      }
-      return mutations;
-    }
+    if (delta.kind === "remove") return this.removeProjectSnapshot(delta.projectId);
 
     const project = normalizeProjectDescriptor(delta.project);
     this.setProject(project);

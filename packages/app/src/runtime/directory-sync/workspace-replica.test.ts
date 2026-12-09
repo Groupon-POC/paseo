@@ -1,3 +1,4 @@
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a project leaves the replica on the window's word.
 import { expect, it } from "vitest";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { WorkspaceDescriptorPayload } from "@getpaseo/protocol/messages";
@@ -377,4 +378,42 @@ it("restores a missing workspace after an archive failure without replacing a li
     clearWorkspaceArchivePending({ serverId, workspaceId: initial.id });
     store.clearSession(serverId);
   }
+});
+
+it("removes a project and its workspaces on the window's word, as a daemon's project removal does", () => {
+  const serverId = "workspace-replica-remove-project";
+  useSessionStore.getState().initializeSession(serverId, null as unknown as DaemonClient);
+  const replica = new WorkspaceDirectoryReplica(serverId);
+  const project = (projectId: string) =>
+    normalizeProjectDescriptor({
+      projectId,
+      projectDisplayName: projectId,
+      projectRootPath: `/repo/${projectId}`,
+      projectKind: "git",
+    });
+  replica.commitSnapshot(
+    {
+      workspaces: new Map([
+        ["a", normalizeWorkspaceDescriptor(workspace("a", "gone"))],
+        ["b", normalizeWorkspaceDescriptor(workspace("b", "gone"))],
+        ["c", normalizeWorkspaceDescriptor(workspace("c", "kept"))],
+      ]),
+      projects: new Map([
+        ["gone", project("gone")],
+        ["kept", project("kept")],
+      ]),
+    },
+    [],
+  );
+
+  const mutations = replica.removeProjectSnapshot("gone");
+
+  expect(mutations).toEqual([
+    { kind: "project", type: "delete", id: "gone" },
+    { kind: "workspace", type: "delete", id: "a" },
+    { kind: "workspace", type: "delete", id: "b" },
+  ]);
+  const session = useSessionStore.getState().sessions[serverId];
+  expect(Array.from(session?.workspaces.keys() ?? [])).toEqual(["c"]);
+  expect(Array.from(session?.projects.keys() ?? [])).toEqual(["kept"]);
 });

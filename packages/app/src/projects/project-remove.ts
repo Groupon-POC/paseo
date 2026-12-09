@@ -1,6 +1,8 @@
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a project on a host the window cannot reach, or whose daemon does not answer, leaves the window at once instead of failing as disconnected (`groupon/unreachable-host.ts`).
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { useSessionStore } from "@/stores/session-store";
 import { selectHostFeature } from "@/runtime/host-features";
+import { awaitDaemonAnswer, DAEMON_ANSWER_DEADLINE_MS } from "@/groupon/daemon-answer";
 
 interface ProjectRemoveHost {
   serverId: string;
@@ -22,20 +24,25 @@ export type ProjectRemoveReadiness =
 
 export type ProjectRemoveOutcome =
   | { kind: "removed"; serverIds: string[] }
-  | { kind: "host_disconnected"; serverIds: string[] }
   | { kind: "failed"; serverIds: string[] };
 
 type ProjectRemoveClient = Pick<DaemonClient, "removeProject">;
 
+/**
+ * Every host must support project removal, except one the window cannot reach: it is never asked,
+ * and its features may be unknown (`isReachable` absent: every host is asked).
+ */
 export function getProjectRemoveReadiness(input: {
   project: ProjectRemoveProject;
   supportsProjectRemove: (serverId: string) => boolean;
+  isReachable?: (serverId: string) => boolean;
 }): ProjectRemoveReadiness {
   const unsupportedServerIds: string[] = [];
   const targets: ProjectRemoveTarget[] = [];
 
   for (const host of input.project.hosts) {
-    if (!input.supportsProjectRemove(host.serverId)) {
+    const asked = input.isReachable?.(host.serverId) ?? true;
+    if (asked && !input.supportsProjectRemove(host.serverId)) {
       unsupportedServerIds.push(host.serverId);
       continue;
     }
@@ -54,52 +61,46 @@ export function getProjectRemoveReadiness(input: {
 
 export function getCurrentProjectRemoveReadiness(
   project: ProjectRemoveProject,
+  isReachable?: (serverId: string) => boolean,
 ): ProjectRemoveReadiness {
   const sessionState = useSessionStore.getState();
   return getProjectRemoveReadiness({
     project,
     supportsProjectRemove: (serverId) => selectHostFeature(sessionState, serverId, "projectRemove"),
+    isReachable,
   });
 }
 
+/**
+ * Removes the project from every host. A host without a client (the window is not connected to it)
+ * is never asked, and a daemon silent past the deadline is not waited on: `removeLocally` takes the
+ * project out of the window and archives its workspaces on the hub. A daemon's error fails its host.
+ */
 export async function removeProjectFromHosts(input: {
   targets: readonly ProjectRemoveTarget[];
   getClient: (serverId: string) => ProjectRemoveClient | null;
+  removeLocally: (target: ProjectRemoveTarget) => Promise<void>;
+  deadlineMs?: number;
 }): Promise<ProjectRemoveOutcome> {
-  const clients: Array<{ serverId: string; projectId: string; client: ProjectRemoveClient }> = [];
-  const disconnectedServerIds: string[] = [];
-
-  for (const target of input.targets) {
-    const client = input.getClient(target.serverId);
-    if (!client) {
-      disconnectedServerIds.push(target.serverId);
-      continue;
-    }
-    clients.push({ serverId: target.serverId, projectId: target.projectId, client });
-  }
-
-  if (disconnectedServerIds.length > 0) {
-    return { kind: "host_disconnected", serverIds: disconnectedServerIds };
-  }
-
   const results = await Promise.allSettled(
-    clients.map(async ({ client, projectId }) => {
-      await client.removeProject(projectId);
+    input.targets.map(async (target) => {
+      const client = input.getClient(target.serverId);
+      if (!client) {
+        await input.removeLocally(target);
+        return;
+      }
+      const answer = await awaitDaemonAnswer(
+        client.removeProject(target.projectId),
+        input.deadlineMs ?? DAEMON_ANSWER_DEADLINE_MS,
+      );
+      if (answer.kind === "silent") await input.removeLocally(target);
     }),
   );
-  const failedServerIds: string[] = [];
-  for (const [index, result] of results.entries()) {
-    if (result.status === "rejected") {
-      const failed = clients[index];
-      if (failed) {
-        failedServerIds.push(failed.serverId);
-      }
-    }
-  }
-
+  const failedServerIds = input.targets.flatMap((target, index) =>
+    results[index]?.status === "rejected" ? [target.serverId] : [],
+  );
   if (failedServerIds.length > 0) {
     return { kind: "failed", serverIds: failedServerIds };
   }
-
-  return { kind: "removed", serverIds: clients.map((entry) => entry.serverId) };
+  return { kind: "removed", serverIds: input.targets.map((target) => target.serverId) };
 }

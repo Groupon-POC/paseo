@@ -654,6 +654,20 @@ wait behind the Usage icon, whose colour still shows the fullest limit, and unfo
 press (`components/left-sidebar.tsx`, `SidebarFooter`'s `phone`). They fold again whenever the
 sidebar mounts. A window of any width keeps them in the footer.
 
+## The vault opens in a moment on iOS
+
+Hermes has no WebCrypto, and the pure-JS PBKDF2 needed about 80 s for the vault's 600,000 rounds on
+an iPhone 12, behind a spinner. The local Expo module `packages/app/modules/groupon-pbkdf2` derives
+the key through CommonCrypto on the module's background queue: 155 ms on the same phone. Bytes cross
+the bridge as base64, so CommonCrypto gets the passphrase's NFC UTF-8 exactly as the JS engines do
+(`crypto.test.ts` pins the three engines to the CLI's vault). `groupon/crypto.ts` prefers WebCrypto,
+then the module, then pure JS; Android has no module yet and stays on pure JS. A new native module
+needs a rebuilt dev client (`pod install`, then the Xcode build); Metro alone does not bring it.
+
+The Groupon screens' text fields (`groupon/text-input.tsx`, `GrouponTextInput`) carry SearchField's
+placeholder and selection colours: without them iOS draws the placeholder in its light-mode grey,
+which all but disappears on the dark surface.
+
 ## Improve this repository
 
 The owner's word of 2026-10-20: "a solution for 'How to improve my repository', where a prompt
@@ -1253,6 +1267,11 @@ its verification link opens once in the system browser through the desktop opene
 button remains available if opening fails or the browser tab is closed. Opening failure does
 not stop approval polling. Browser and phone device sign-in still require the link's tap,
 because Safari blocks scripted pop-ups. A cancelled flow opens no browser.
+
+Under the button the card names the whole link without its scheme
+(`sso.livingsocial.com/device?code=…`), selectable, for a person who approves on another device.
+The page refuses a visit without the code ("Missing code. Copy the full link from your tool."), so
+the line never names the bare page (`device-sign-in-model.ts`, `openLinkLine`).
 
 ## Retained chat rows discard obsolete heights
 

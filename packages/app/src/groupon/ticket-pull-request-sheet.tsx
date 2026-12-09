@@ -22,7 +22,7 @@ import { useToast } from "@/contexts/toast-context";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { PressHighlight } from "@/components/ui/press-highlight";
-import { EditingTextInput } from "@/components/ui/text-input";
+import { GrouponTextInput } from "./text-input";
 import { queryClient } from "@/data/query-client";
 import { invalidateCheckoutGitQueriesForClient } from "@/git/query-keys";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
@@ -177,7 +177,7 @@ function TicketPullRequestSheet({
         </View>
         <View style={styles.field}>
           <Text style={styles.label}>{GROUPON_PULL_REQUEST.ticketLabel}</Text>
-          <EditingTextInput
+          <GrouponTextInput
             key={fieldKey}
             initialValue={ticket}
             onChangeText={setTicket}

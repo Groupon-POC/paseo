@@ -12,7 +12,7 @@ import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
-import { EditingTextInput } from "@/components/ui/text-input";
+import { GrouponTextInput } from "./text-input";
 import { nameTicketBranch, type PluginRpcClient, pluginProblemText } from "./desk-plugin-rpc";
 import { isChatsProjectRoot } from "./project-less-chats";
 import { useRepositoryStandard } from "./repository-settings";
@@ -163,7 +163,7 @@ export function TicketBranchStep({
       <Text style={styles.muted}>{GROUPON_TICKET_BRANCH.optional}</Text>
       <View style={styles.row}>
         <Text style={styles.label}>{GROUPON_TICKET_BRANCH.label}</Text>
-        <EditingTextInput
+        <GrouponTextInput
           initialValue={initialTicket}
           onChangeText={setTyped}
           onSubmitEditing={commit}

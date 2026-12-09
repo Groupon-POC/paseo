@@ -6,7 +6,7 @@ import { StyleSheet } from "react-native-unistyles";
 import { BackHeader } from "@/components/headers/back-header";
 import { MarkdownRenderer } from "@/components/markdown/renderer";
 import { Button } from "@/components/ui/button";
-import { EditingTextInput } from "@/components/ui/text-input";
+import { GrouponTextInput } from "./text-input";
 import {
   answerPermission,
   fetchAllMessages,
@@ -423,7 +423,7 @@ function SharedWriter({
           run={run}
         />
       ))}
-      <EditingTextInput
+      <GrouponTextInput
         key={generation}
         initialValue=""
         onChangeText={setText}

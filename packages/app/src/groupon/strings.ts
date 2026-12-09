@@ -17,8 +17,8 @@ export const GROUPON_GATE = {
     "Type a Core address such as http://localhost:4100 (plain http only on this machine).",
   codeIntro: "Approve this code on Groupon's sign-in page:",
   openPage: "Open the sign-in page",
-  /** Under the button, the sign-in page's host and path only (`device-sign-in-model.ts`). */
-  typeCodeAt: (address: string) => `or type the code at ${address}`,
+  /** Under the button, the whole sign-in link without the scheme (`device-sign-in-model.ts`). */
+  openLinkAt: (address: string) => `or open ${address} in any browser`,
   copyCode: "Tap the code to copy it",
   codeCopied: "Code copied",
   signIn: "Sign in with Groupon",

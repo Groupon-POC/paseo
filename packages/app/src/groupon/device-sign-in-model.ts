@@ -33,8 +33,9 @@ export function signInPageLink(verificationUri: string): SignInPageLink | null {
 }
 
 /**
- * Where to type the code by hand, host and path only (`sso.livingsocial.com/device`): the query
- * string carries the code, which the card already shows in large type.
+ * The sign-in link as text, without the scheme (`sso.livingsocial.com/device?code=AEFZ-XHQC`), for
+ * a person who opens it on another device. The query stays: the page refuses a visit without the
+ * code ("Missing code. Copy the full link from your tool.").
  */
 export function signInPageAddress(verificationUri: string): string | null {
   let url: URL;
@@ -44,13 +45,14 @@ export function signInPageAddress(verificationUri: string): string | null {
     return null;
   }
   const path = url.pathname === "/" ? "" : url.pathname.replace(/\/$/, "");
-  return `${url.host}${path}`;
+  return `${url.host}${path}${url.search}`;
 }
 
-/** The line under the button: "or type the code at sso.livingsocial.com/device". */
-export function typeCodeLine(verificationUri: string): string | null {
+/** The line under the button: "or open sso.livingsocial.com/device?code=AEFZ-XHQC in any browser". */
+export function openLinkLine(verificationUri: string): string | null {
+  if (!signInPageLink(verificationUri)) return null;
   const address = signInPageAddress(verificationUri);
-  return address ? GROUPON_GATE.typeCodeAt(address) : null;
+  return address ? GROUPON_GATE.openLinkAt(address) : null;
 }
 
 /**

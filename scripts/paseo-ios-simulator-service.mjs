@@ -1,13 +1,15 @@
 #!/usr/bin/env node
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the fork's app (GrouponDeskDebug, scheme groupondesk), and an iPhone the installed simulator runtime supports.
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync } from "node:fs";
 import { basename, dirname, join, resolve as resolvePath } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
+import { pickSimulatorDevice } from "./ios-simulator-device.mjs";
 
 const rootDir = resolvePath(import.meta.dirname, "..");
 const appDir = join(rootDir, "packages/app");
-const appProductName = "PaseoDebug";
-const appScheme = "paseo";
+const appProductName = "GrouponDeskDebug";
+const appScheme = "groupondesk";
 const preferredSimulatorType = process.env.PASEO_IOS_DEVICE_TYPE || "iPhone 16 Pro";
 const paseoPort = requiredEnv("PASEO_PORT");
 const worktreePath = process.env.PASEO_WORKTREE_PATH || rootDir;
@@ -182,25 +184,13 @@ function findSimulator(name) {
 }
 
 function createSimulator(name) {
-  return run("xcrun", ["simctl", "create", name, resolveSimulatorType()], {
+  const { deviceType, runtime } = pickSimulatorDevice(
+    parseJson(run("xcrun", ["simctl", "list", "runtimes", "-j"], { capture: true })).runtimes || [],
+    preferredSimulatorType,
+  );
+  return run("xcrun", ["simctl", "create", name, deviceType, runtime], {
     capture: true,
   }).trim();
-}
-
-function resolveSimulatorType() {
-  const output = parseJson(
-    run("xcrun", ["simctl", "list", "devicetypes", "-j"], {
-      capture: true,
-    }),
-  );
-  const types = output.devicetypes || [];
-  const preferred = types.find((type) => type.name === preferredSimulatorType);
-  if (preferred) return preferred.identifier;
-  const fallback =
-    types.find((type) => /^iPhone .* Pro$/.test(type.name)) ||
-    types.find((type) => /^iPhone\b/.test(type.name));
-  if (!fallback) throw new Error("No iPhone simulator device type is installed.");
-  return fallback.identifier;
 }
 
 function bootSimulator(udid) {

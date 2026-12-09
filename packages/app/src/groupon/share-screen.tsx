@@ -4,7 +4,7 @@ import { ActivityIndicator, ScrollView, Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { BackHeader } from "@/components/headers/back-header";
 import { Button } from "@/components/ui/button";
-import { EditingTextInput } from "@/components/ui/text-input";
+import { GrouponTextInput } from "./text-input";
 import {
   fetchOverview,
   revokeShare,
@@ -139,7 +139,7 @@ export function HubShareScreen({ workspaceId, serverId, daemonWorkspaceId, path 
             <AuthorLegend />
             <View style={styles.card}>
               <Text style={styles.label}>{GROUPON_SHARE.emailLabel}</Text>
-              <EditingTextInput
+              <GrouponTextInput
                 initialValue=""
                 onChangeText={setEmail}
                 autoCapitalize="none"

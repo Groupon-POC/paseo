@@ -14,7 +14,7 @@ import { useMemo, useState } from "react";
 import { View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
-import { EditingTextInput } from "@/components/ui/text-input";
+import { GrouponTextInput } from "./text-input";
 import type { Theme } from "@/styles/theme";
 import {
   SECRET_HIDDEN_BY_DEFAULT,
@@ -48,7 +48,7 @@ export function SecretInput({
   const Icon = view.icon === "eye" ? ThemedEye : ThemedEyeOff;
   return (
     <View style={styles.row}>
-      <EditingTextInput
+      <GrouponTextInput
         initialValue=""
         onChangeText={onChangeText}
         secureTextEntry={view.secureTextEntry}

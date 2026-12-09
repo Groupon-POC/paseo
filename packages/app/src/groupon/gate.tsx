@@ -30,13 +30,13 @@ import { ThemedGrouponMark } from "./groupon-mark";
 import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import { EditingTextInput } from "@/components/ui/text-input";
+import { GrouponTextInput } from "./text-input";
 import { deviceAuthPoll, deviceAuthStart, type DeviceAuthStart } from "./core-client";
 import {
   coreLineShown,
   runDeviceSignIn,
   signInPageLink,
-  typeCodeLine,
+  openLinkLine,
 } from "./device-sign-in-model";
 import {
   environmentChoiceOffered,
@@ -274,7 +274,7 @@ function SignInStep() {
         />
       ) : null}
       {ENVIRONMENT_CHOICE && environmentId === "local" ? (
-        <EditingTextInput
+        <GrouponTextInput
           initialValue={localUrl}
           onChangeText={setLocalUrl}
           autoCapitalize="none"
@@ -369,13 +369,13 @@ function DeviceSignIn({
 const CODE_COPIED_FOR_MS = 2000;
 
 /**
- * The code to approve, which a tap copies, the link to the sign-in page, and where to type the
- * code by hand. On a phone it sits flat in the card, the code large and monospaced, the link a
+ * The code to approve, which a tap copies, the link to the sign-in page, and the same link as
+ * text for another device. On a phone it sits flat in the card, the code large and monospaced, the link a
  * full-width button; the desktop keeps the inner box.
  */
 function DeviceCode({ flow, compact }: { flow: DeviceAuthStart; compact: boolean }) {
   const link = signInPageLink(flow.verificationUri);
-  const typeLine = typeCodeLine(flow.verificationUri);
+  const openLine = openLinkLine(flow.verificationUri);
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
@@ -416,7 +416,11 @@ function DeviceCode({ flow, compact }: { flow: DeviceAuthStart; compact: boolean
           testID="groupon-open-sign-in-page"
         />
       ) : null}
-      {typeLine ? <Text style={[styles.hint, styles.centered]}>{typeLine}</Text> : null}
+      {openLine ? (
+        <Text style={[styles.hint, styles.centered]} selectable testID="groupon-sign-in-link-line">
+          {openLine}
+        </Text>
+      ) : null}
     </View>
   );
 }

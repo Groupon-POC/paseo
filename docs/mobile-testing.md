@@ -476,6 +476,14 @@ to `production` — so a bare `npm run ios` builds `sh.paseo` and collides with 
 of the `sh.paseo.debug` dev client. Ignore prebuild's `--non-interactive is not supported` warning; use
 `CI=1` if you need non-interactive.
 
+The dev client loads its JS from Metro over the Wi-Fi, so the phone needs iOS's Local Network permission
+before it can reach the Mac. Launched straight at a URL (`xcrun devicectl device process launch
+--payload-url "<scheme>://expo-development-client/?url=http%3A%2F%2F<mac-ip>%3A8081" <bundle-id>`)
+before the permission is granted, it fails with `Failed to load app from http://<mac-ip>:<port>`, which
+reads like a Wi-Fi that isolates its clients. Launch it once without the URL: Expo's "Finding Dev
+Servers" screen asks for the permission; tap Next, then Allow. `xcrun devicectl device capture screenshot
+--device <udid> --destination <file>.png` shows the phone's screen from the Mac.
+
 ### Signing needs a working Apple ID token in Xcode
 
 Device builds fail with a trio of errors that all point away from the real cause:

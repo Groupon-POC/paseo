@@ -41,7 +41,7 @@ import { useSessionStore } from "@/stores/session-store";
 import type { Theme } from "@/styles/theme";
 import { openExternalUrl } from "@/utils/open-external-url";
 import { HostedBrowserSurface, useThisWindowHostsPage } from "./hosted-browser-surface";
-import { isUrlFieldShortcut } from "./remote-browser-input";
+import { useUrlFieldShortcut } from "./url-field-shortcut";
 import { RemoteBrowserSurface } from "./remote-browser-surface";
 import type { RemoteBrowserSurfaceStatus } from "./surface-contract";
 
@@ -410,17 +410,7 @@ export function RemoteBrowserPane({
   const urlInputRef = useRef<EditingTextInputHandle | null>(null);
   const focusUrlField = useCallback(() => focusUrlInput(urlInputRef.current), []);
 
-  useEffect(() => {
-    if (!isInteractive || typeof window === "undefined") return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (!isUrlFieldShortcut(event)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      focusUrlField();
-    };
-    window.addEventListener("keydown", handleKeyDown, true);
-    return () => window.removeEventListener("keydown", handleKeyDown, true);
-  }, [focusUrlField, isInteractive]);
+  useUrlFieldShortcut(isInteractive, focusUrlField);
 
   const { visibleError, dismissError } = usePaneError({
     actionError: actions.actionError,

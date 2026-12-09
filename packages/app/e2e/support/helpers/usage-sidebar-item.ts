@@ -1,3 +1,4 @@
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): on a phone the footer's Usage icon unfolds the subscriptions, so the compact helpers unfold them first.
 import { readFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -156,7 +157,23 @@ export async function expectPinnedUsage(page: Page, windows: string[]): Promise<
 /** Without a summary window with data the footer has no Usage item, only the Usage icon. */
 export async function expectNoUsageItem(page: Page): Promise<void> {
   await expect(page.locator('[data-testid="sidebar-usage"]:visible')).toHaveCount(0);
-  await expect(page.locator('[data-testid="sidebar-usage-icon"]:visible')).toBeVisible();
+  await expect(
+    page.locator(
+      '[data-testid="sidebar-usage-icon"]:visible, [data-testid="sidebar-phone-status-toggle"]:visible',
+    ),
+  ).toBeVisible();
+}
+
+/**
+ * Groupon Desk: a phone's footer keeps the update row, Connected computers and the subscriptions
+ * folded behind its Usage icon; this unfolds them, and does nothing on a wide window.
+ */
+export async function unfoldPhoneFooter(page: Page): Promise<void> {
+  const toggle = page.locator('[data-testid="sidebar-phone-status-toggle"]:visible');
+  if ((await toggle.count()) === 0) return;
+  if ((await toggle.getAttribute("aria-expanded")) === "true") return;
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
 }
 
 /** A window row, which is itself the pin toggle: "Claude", "Session". */
@@ -190,6 +207,19 @@ export async function togglePin(scope: Locator, source: string, window: string) 
  * sidebar drawer has to be open.
  */
 export async function openUsageFromIcon(page: Page): Promise<void> {
+  // Groupon Desk: a phone's icon unfolds the subscriptions; their summary opens Usage, or the
+  // Usage row that stands in for it while the summary is off.
+  if ((await page.locator('[data-testid="sidebar-phone-status-toggle"]:visible').count()) > 0) {
+    await unfoldPhoneFooter(page);
+    await page
+      .locator(
+        '[data-testid="sidebar-usage"]:visible, [data-testid="sidebar-phone-usage-entry"]:visible',
+      )
+      .first()
+      .click();
+    await expect(usageModal(page)).toBeVisible();
+    return;
+  }
   await page.getByRole("button", { name: "Usage", exact: true }).click({ timeout: 30_000 });
   await expect(usageModal(page)).toBeVisible();
 }
@@ -300,6 +330,8 @@ export async function refreshAllUsage(page: Page): Promise<void> {
 /** Opens the compact sidebar drawer. */
 export async function openCompactSidebar(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Open menu", exact: true }).first().click();
+  // Groupon Desk: the subscriptions these tests read sit behind the phone footer's Usage icon.
+  await unfoldPhoneFooter(page);
 }
 
 export async function expectCompactSidebarOpen(page: Page): Promise<void> {

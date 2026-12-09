@@ -6,7 +6,7 @@ import {
   runDeviceSignIn,
   signInPageAddress,
   signInPageLink,
-  typeCodeLine,
+  openLinkLine,
   type DeviceSignInDeps,
 } from "./device-sign-in-model";
 import { environmentChoiceOffered } from "./environments";
@@ -156,12 +156,16 @@ describe("the sign-in page link", () => {
     expect(signInPageLink("not a url")).toBeNull();
   });
 
-  it("names the page by host and path only, without the code in the query", () => {
-    expect(signInPageAddress(DEVICE_URL)).toBe("sso.livingsocial.com/device");
-    expect(typeCodeLine(DEVICE_URL)).toBe("or type the code at sso.livingsocial.com/device");
-    expect(typeCodeLine(DEVICE_URL)).not.toContain("?");
+  // The page refuses a visit without the code ("Missing code. Copy the full link from your
+  // tool."), so the line names the whole link, never the bare page.
+  it("names the whole link, code included, without the scheme", () => {
+    expect(signInPageAddress(DEVICE_URL)).toBe("sso.livingsocial.com/device?code=AEFZ-XHQC");
+    expect(openLinkLine(DEVICE_URL)).toBe(
+      "or open sso.livingsocial.com/device?code=AEFZ-XHQC in any browser",
+    );
     expect(signInPageAddress("https://sso.livingsocial.com/")).toBe("sso.livingsocial.com");
-    expect(typeCodeLine("nope")).toBeNull();
+    expect(openLinkLine("javascript:alert(1)")).toBeNull();
+    expect(openLinkLine("nope")).toBeNull();
   });
 });
 

@@ -17,8 +17,8 @@ export const GROUPON_GATE = {
     "Type a Core address such as http://localhost:4100 (plain http only on this machine).",
   codeIntro: "Approve this code on Groupon's sign-in page:",
   openPage: "Open the sign-in page",
-  /** Under the button, the sign-in page's host and path only (`device-sign-in-model.ts`). */
-  typeCodeAt: (address: string) => `or type the code at ${address}`,
+  /** Under the button, the whole sign-in link without the scheme (`device-sign-in-model.ts`). */
+  openLinkAt: (address: string) => `or open ${address} in any browser`,
   copyCode: "Tap the code to copy it",
   codeCopied: "Code copied",
   signIn: "Sign in with Groupon",
@@ -743,6 +743,8 @@ export const GROUPON_COMPUTERS = {
  */
 export const GROUPON_COMPUTER_NOTICE = {
   title: (name: string) => `${name} is not connected`,
+  /** The home page's line for a Mac the window cannot reach (`screens/open-project-screen.tsx`). */
+  homeLine: (name: string) => `${name} is not connected, reconnecting…`,
   description: (name: string) =>
     `This workspace runs on ${name}, which is not connected to Groupon Desk right now: it may be asleep, offline, or Groupon Desk is not running on it. It reconnects by itself; to keep working now, start a new workspace on a connected computer.`,
 } as const;
@@ -752,6 +754,11 @@ export const GROUPON_USAGE_FOLD = {
   heading: "Subscriptions",
   fold: "Fold the subscriptions to one line",
   unfold: "Show every subscription",
+} as const;
+
+/** On a phone the sidebar footer's sections sit behind one icon (owner, 2026-12-08). */
+export const GROUPON_PHONE_STATUS = {
+  title: "Computers and usage",
 } as const;
 
 /** The sidebar's update row, above Connected computers (owner, 2026-10-29). */

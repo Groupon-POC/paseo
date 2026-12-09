@@ -22,8 +22,8 @@ vi.mock("@/components/markdown/renderer", () => ({ MarkdownRenderer: () => null 
 vi.mock("@/components/ui/button", () => ({
   Button: ({ children }: BoxProps) => React.createElement("button", { type: "button" }, children),
 }));
-vi.mock("@/components/ui/text-input", () => ({
-  EditingTextInput: ({ testID }: BoxProps) =>
+vi.mock("./text-input", () => ({
+  GrouponTextInput: ({ testID }: BoxProps) =>
     React.createElement("textarea", { "data-testid": testID }),
 }));
 vi.mock("./message-author", () => ({

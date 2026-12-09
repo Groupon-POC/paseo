@@ -28,7 +28,7 @@ import { type PressableStateCallbackType, ScrollView, Text, View } from "react-n
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
-import { EditingTextInput } from "@/components/ui/text-input";
+import { GrouponTextInput } from "./text-input";
 import { getIsElectronRuntime } from "@/constants/layout";
 import { useFetchQuery } from "@/data/query";
 import { getDesktopHost } from "@/desktop/host";
@@ -472,7 +472,7 @@ export function FolderBrowserPanel({
 
   return (
     <View style={styles.panel} testID="folder-browser">
-      <EditingTextInput
+      <GrouponTextInput
         key={inputKey}
         initialValue=""
         onChangeText={changeQuery}

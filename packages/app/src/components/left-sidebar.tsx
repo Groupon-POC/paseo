@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the section is titled "Git projects" (owner, 2026-10-21) with an Add a project "+" in its header; "Shared with me" above the footer; "Connected computers" above the limits, the update row above them; the environment badge in the footer (wide) and the header (phone). The Usage icon turns from green to red as the fullest limit fills.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the section is titled "Git projects" (owner, 2026-10-21) with an Add a project "+" in its header; "Shared with me" above the footer; "Connected computers" above the limits, the update row above them; the environment badge in the footer (wide) and the header (phone). The Usage icon turns from green to red as the fullest limit fills. On a phone the footer keeps its line of icons, and the Usage icon unfolds the update row, Connected computers and the subscriptions above it (owner, 2026-12-08).
 import { router } from "expo-router";
 import {
   CircleGauge,
@@ -32,6 +32,7 @@ import {
 import { HostPicker } from "@/components/hosts/host-picker";
 import { SidebarDisplayPreferencesMenu } from "@/components/sidebar/display-preferences/menu";
 import { SidebarAddProjectButton } from "@/components/sidebar/sidebar-add-project-button";
+import { SidebarHeaderRow } from "@/components/sidebar/sidebar-header-row";
 import { SidebarSeparator } from "@/components/sidebar/sidebar-separator";
 import { SidebarNavRows } from "@/components/sidebar/sidebar-nav-rows";
 import { GrouponEnvironmentBadge } from "@/groupon/environment-badge";
@@ -40,6 +41,7 @@ import { DeskUpdateSidebarRow } from "@/groupon/desk-update-row";
 import type { UsageHealthColor } from "@/groupon/usage-health";
 import { useUsageHealthColor } from "@/groupon/use-usage-health-color";
 import { SharedWithMeSidebarSection } from "@/groupon/shared-sidebar";
+import { GROUPON_PHONE_STATUS } from "@/groupon/strings";
 import { SidebarFooterIconHighlight } from "@/components/sidebar/sidebar-footer-icon-highlight";
 import { SidebarHelpMenu } from "@/components/sidebar/sidebar-help-menu";
 import { SidebarResizeHandle } from "@/components/sidebar-resize-handle";
@@ -301,6 +303,7 @@ function FooterIconButton({
   iconSizeAdjustment = 0,
   shortcutKeys,
   color,
+  selected,
 }: {
   onPress: () => void;
   testID: string;
@@ -308,6 +311,8 @@ function FooterIconButton({
   icon: LucideIcon;
   /** Groupon Desk: a colour the icon keeps until hovered (the Usage icon's health). */
   color?: UsageHealthColor | null;
+  /** Groupon Desk: a toggle's state, highlighted and announced as expanded while true. */
+  selected?: boolean;
   /** Only for a glyph that reads larger than the others at the same size. */
   iconSizeAdjustment?: number;
   shortcutKeys?: ReturnType<typeof useShortcutKeys>;
@@ -325,11 +330,12 @@ function FooterIconButton({
           accessible
           accessibilityLabel={label}
           accessibilityRole="button"
+          accessibilityState={footerToggleState(selected)}
           onPress={onPress}
         >
           {({ hovered, pressed }) => (
             <>
-              <SidebarFooterIconHighlight visible={pressed} />
+              <SidebarFooterIconHighlight visible={pressed || selected === true} />
               <DensityIcon
                 icon={icon}
                 size="md"
@@ -345,6 +351,15 @@ function FooterIconButton({
       </TooltipContent>
     </Tooltip>
   );
+}
+
+const FOOTER_TOGGLE_EXPANDED = { expanded: true } as const;
+const FOOTER_TOGGLE_COLLAPSED = { expanded: false } as const;
+
+/** Groupon Desk: a footer toggle announces whether its sections are unfolded. */
+function footerToggleState(selected: boolean | undefined) {
+  if (selected === undefined) return undefined;
+  return selected ? FOOTER_TOGGLE_EXPANDED : FOOTER_TOGGLE_COLLAPSED;
 }
 
 function SidebarHostPicker({
@@ -422,6 +437,7 @@ function SidebarFooter({
   handleAddHost,
   handleOpenHostSettings,
   onBeforeNavigate,
+  phone = false,
 }: {
   handleOpenProject: () => void;
   handleSettings: () => void;
@@ -435,18 +451,32 @@ function SidebarFooter({
   handleAddHost: () => void;
   handleOpenHostSettings: (serverId: string) => void;
   onBeforeNavigate?: () => void;
+  /** Groupon Desk: the phone's sidebar, whose secondary sections wait behind the Usage icon. */
+  phone?: boolean;
 }) {
   const newAgentKeys = useShortcutKeys("new-agent");
   const settingsKeys = useShortcutKeys("toggle-settings");
+  // Groupon Desk (owner, 2026-12-08): a phone shows them only once asked, a window always.
+  const [statusUnfolded, setStatusUnfolded] = useState(false);
+  const toggleStatus = useCallback(() => setStatusUnfolded((unfolded) => !unfolded), []);
+  const showStatus = !phone || statusUnfolded;
 
   // One line of icons: Add project, Usage, Hosts, then Help and Settings at the end.
   return (
     <UsageSidebarRoot>
       <View style={styles.footerContainer} testID="sidebar-footer">
         <SharedWithMeSidebarSection onBeforeNavigate={onBeforeNavigate} />
-        <DeskUpdateSidebarRow />
-        <ConnectedComputersSidebarSection />
-        <SidebarFooterRows onBeforeNavigate={onBeforeNavigate} />
+        {showStatus ? (
+          <>
+            <DeskUpdateSidebarRow />
+            <ConnectedComputersSidebarSection />
+          </>
+        ) : null}
+        <SidebarFooterRows
+          onBeforeNavigate={onBeforeNavigate}
+          includeUsage={showStatus}
+          usageEntry={phone && statusUnfolded}
+        />
         <View style={styles.sidebarFooter} testID="sidebar-footer-bottom-line">
           <FooterIconButton
             onPress={handleOpenProject}
@@ -455,7 +485,16 @@ function SidebarFooter({
             icon={FolderPlus}
             shortcutKeys={newAgentKeys}
           />
-          <SidebarUsageIcon label={labels.usage} />
+          {phone ? (
+            <SidebarUsageIcon
+              label={GROUPON_PHONE_STATUS.title}
+              onPress={toggleStatus}
+              testID="sidebar-phone-status-toggle"
+              selected={statusUnfolded}
+            />
+          ) : (
+            <SidebarUsageIcon label={labels.usage} />
+          )}
           <SidebarHostPicker
             label={labels.hosts}
             onAddHost={handleAddHost}
@@ -476,16 +515,28 @@ function SidebarFooter({
   );
 }
 
-function SidebarUsageIcon({ label }: { label: string }) {
+function SidebarUsageIcon({
+  label,
+  onPress,
+  testID = "sidebar-usage-icon",
+  selected,
+}: {
+  label: string;
+  /** Groupon Desk: the phone's icon folds its sections instead of opening Usage. */
+  onPress?: () => void;
+  testID?: string;
+  selected?: boolean;
+}) {
   const openUsage = useOpenSidebarUsage();
   const color = useUsageHealthColor();
   return (
     <FooterIconButton
-      onPress={openUsage}
-      testID="sidebar-usage-icon"
+      onPress={onPress ?? openUsage}
+      testID={testID}
       label={label}
       icon={CircleGauge}
       color={color}
+      selected={selected}
     />
   );
 }
@@ -494,14 +545,29 @@ function SidebarUsageIcon({ label }: { label: string }) {
  * The footer rows in the user's `sidebarFooterItems` order: the Usage item and plugin rows. The
  * Usage item is left out while it has no summary to show.
  */
-function SidebarFooterRows({ onBeforeNavigate }: { onBeforeNavigate?: () => void }) {
+function SidebarFooterRows({
+  onBeforeNavigate,
+  includeUsage = true,
+  usageEntry = false,
+}: {
+  onBeforeNavigate?: () => void;
+  /** Groupon Desk: false while a phone keeps the subscriptions folded behind its Usage icon. */
+  includeUsage?: boolean;
+  /**
+   * Groupon Desk: a phone's icon unfolds instead of opening Usage, so an unfolded phone footer
+   * without the subscriptions' summary (turned off, or no data) offers a Usage row instead.
+   */
+  usageEntry?: boolean;
+}) {
   const { items } = useSidebarNavItems("footer");
   const hasUsageSummary = useHasUsageSummary();
   const rowsRef = useRef<View | null>(null);
   const visibleItems = items.filter(
-    (item) => item.visible && (item.kind === "plugin" || hasUsageSummary),
+    (item) => item.visible && (item.kind === "plugin" || (includeUsage && hasUsageSummary)),
   );
-  if (visibleItems.length === 0) return null;
+  const showUsageEntry =
+    usageEntry === true && !visibleItems.some((item) => item.kind !== "plugin");
+  if (visibleItems.length === 0 && !showUsageEntry) return null;
   return (
     <>
       <View ref={rowsRef} collapsable={false} style={styles.footerRows}>
@@ -518,9 +584,25 @@ function SidebarFooterRows({ onBeforeNavigate }: { onBeforeNavigate?: () => void
             <UsageSidebarItem key={item.key} />
           ),
         )}
+        {showUsageEntry ? <PhoneUsageEntryRow /> : null}
       </View>
       <SidebarSeparator testID="sidebar-footer-separator" />
     </>
+  );
+}
+
+/** Groupon Desk: Usage on an unfolded phone footer that shows no subscriptions' summary. */
+function PhoneUsageEntryRow() {
+  const { t } = useTranslation();
+  const openUsage = useOpenSidebarUsage();
+  return (
+    <SidebarHeaderRow
+      icon={CircleGauge}
+      label={t(builtinSidebarNavLabelKey("usage"))}
+      onPress={openUsage}
+      testID="sidebar-phone-usage-entry"
+      variant="compact"
+    />
   );
 }
 
@@ -631,6 +713,7 @@ function MobileSidebar({
           handleAddHost={handleAddHost}
           handleOpenHostSettings={handleOpenHostSettings}
           onBeforeNavigate={closeSidebar}
+          phone
         />
       </View>
     </MobilePanelOverlay>

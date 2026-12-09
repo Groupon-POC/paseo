@@ -21,7 +21,7 @@ import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-moda
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { PressHighlight } from "@/components/ui/press-highlight";
-import { EditingTextInput } from "@/components/ui/text-input";
+import { GrouponTextInput } from "./text-input";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { useHostProjects } from "@/projects/host-projects";
 import { useHostRuntimeClient, useHosts } from "@/runtime/host-runtime";
@@ -338,7 +338,7 @@ function StartTicketSheet({
         <Text style={styles.muted}>{GROUPON_TICKET.intro}</Text>
         <View style={styles.field}>
           <Text style={styles.label}>{GROUPON_TICKET.ticketLabel}</Text>
-          <EditingTextInput
+          <GrouponTextInput
             initialValue={initial.ticket ?? ""}
             onChangeText={setTicket}
             autoCapitalize="characters"

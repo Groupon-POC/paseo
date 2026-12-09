@@ -1,5 +1,6 @@
 // Added for Groupon Desk (fork of Paseo, Apache-2.0): pins the device's opener to the CLI's vectors.
-import { describe, expect, it } from "vitest";
+import { pbkdf2Sync } from "node:crypto";
+import { describe, expect, it, vi } from "vitest";
 import {
   base64ToBytes,
   bytesToBase64,
@@ -15,6 +16,28 @@ import {
   sealText,
   VaultError,
 } from "./crypto";
+
+// CommonCrypto stands in as Node's PBKDF2: the test pins the bytes the native engine sends and reads.
+const nativeCalls = vi.hoisted(() => [] as { password: string; iterations: number }[]);
+vi.mock("./native-pbkdf2", () => ({
+  nativePbkdf2: {
+    deriveKeySha256: async (
+      password: string,
+      salt: string,
+      iterations: number,
+      length: number,
+    ): Promise<string> => {
+      nativeCalls.push({ password, iterations });
+      return pbkdf2Sync(
+        Buffer.from(password, "base64"),
+        Buffer.from(salt, "base64"),
+        iterations,
+        length,
+        "sha256",
+      ).toString("base64");
+    },
+  },
+}));
 
 const hex = (value: string) =>
   new Uint8Array(value.match(/../g)!.map((pair) => parseInt(pair, 16)));
@@ -68,7 +91,7 @@ describe("the vault", () => {
   const envelope = parseVaultEnvelope(VAULT_PINNED);
   const salt = base64ToBytes(envelope.kdf.salt);
 
-  it.each(["webcrypto", "js"] as const)(
+  it.each(["webcrypto", "native", "js"] as const)(
     "derives the key with %s and opens the CLI's pinned vault",
     async (engine) => {
       const key = await deriveVaultKey(VAULT_PASSPHRASE, salt, envelope.kdf.iterations, engine);
@@ -76,6 +99,17 @@ describe("the vault", () => {
     },
     60_000,
   );
+
+  it("sends the native engine the passphrase's NFC UTF-8 bytes", async () => {
+    nativeCalls.length = 0;
+    const composed = "caf\u00e9";
+    const decomposed = "cafe\u0301";
+    const fromDecomposed = await deriveVaultKey(decomposed, salt, 1_000, "native");
+    expect(nativeCalls).toEqual([
+      { password: Buffer.from(composed, "utf8").toString("base64"), iterations: 1_000 },
+    ]);
+    expect(fromDecomposed).toEqual(await deriveVaultKey(composed, salt, 1_000, "webcrypto"));
+  });
 
   it("refuses a wrong passphrase with one plain error", async () => {
     const key = await deriveVaultKey("wrong", salt, 1_000, "webcrypto");

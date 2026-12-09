@@ -26,6 +26,7 @@ import { hkdf } from "@noble/hashes/hkdf";
 import { pbkdf2Async } from "@noble/hashes/pbkdf2";
 import { sha256 } from "@noble/hashes/sha2";
 import nacl from "tweetnacl";
+import { nativePbkdf2 } from "./native-pbkdf2";
 
 export const VAULT_FORMAT = "groupon-desk-vault/1";
 export const RELAY_LABEL = "groupon-desk-relay/1";
@@ -81,11 +82,15 @@ export function parseVaultEnvelope(text: string): VaultEnvelope {
   return v as VaultEnvelope;
 }
 
-/** WebCrypto's PBKDF2 where the platform has it (browsers), else the pure-JS one (Hermes). */
-export type Pbkdf2Engine = "webcrypto" | "js";
+/**
+ * WebCrypto's PBKDF2 where the platform has it (browsers), else the native module (CommonCrypto on
+ * iOS, `native-pbkdf2.ts`), else the pure-JS one (Hermes, about 80 s for 600,000 rounds).
+ */
+export type Pbkdf2Engine = "webcrypto" | "native" | "js";
 
 export function pbkdf2EngineAvailable(): Pbkdf2Engine {
-  return typeof globalThis.crypto?.subtle?.deriveBits === "function" ? "webcrypto" : "js";
+  if (typeof globalThis.crypto?.subtle?.deriveBits === "function") return "webcrypto";
+  return nativePbkdf2 ? "native" : "js";
 }
 
 /** The vault key: PBKDF2-HMAC-SHA256, 32 bytes. Slow on purpose (600,000 rounds). */
@@ -108,6 +113,16 @@ export async function deriveVaultKey(
       256,
     );
     return new Uint8Array(bits);
+  }
+  if (engine === "native") {
+    if (!nativePbkdf2) throw new VaultError("This build has no native PBKDF2.");
+    const key = await nativePbkdf2.deriveKeySha256(
+      bytesToBase64(password),
+      bytesToBase64(salt),
+      iterations,
+      32,
+    );
+    return base64ToBytes(key);
   }
   // asyncTick yields to the UI so the spinner keeps turning while Hermes grinds.
   return pbkdf2Async(sha256, password, salt, { c: iterations, dkLen: 32, asyncTick: 25 });

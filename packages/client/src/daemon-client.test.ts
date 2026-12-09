@@ -5,6 +5,7 @@ import {
   DaemonClient,
   DaemonConnectionError,
   supportsUsageReports,
+  throwIfSignalAborted,
   type DaemonClientTrace,
   type CreateAgentRequestOptions,
   type DaemonTransport,
@@ -8351,4 +8352,58 @@ test("a connection the server drops at once does not reset the reconnect back-of
   } finally {
     vi.useRealTimers();
   }
+});
+
+// Groupon Desk: React Native's AbortSignal (Hermes) has no throwIfAborted; the phone's browser tab
+// crashed on it before it subscribed.
+function reactNativeSignal(controller: AbortController): AbortSignal {
+  const signal = controller.signal;
+  return {
+    get aborted() {
+      return signal.aborted;
+    },
+    addEventListener: signal.addEventListener.bind(signal),
+    removeEventListener: signal.removeEventListener.bind(signal),
+  } as unknown as AbortSignal;
+}
+
+test("observeBrowserStream subscribes with React Native's AbortSignal, which has no throwIfAborted", async () => {
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "react_native_abort_unit_test",
+    transportFactory: () => mock.transport,
+    reconnect: { enabled: false },
+  });
+  clients.push(client);
+  const connectPromise = client.connect();
+  mock.triggerOpen({ preserveSent: true });
+  await connectPromise;
+  const controller = new AbortController();
+
+  const subscription = client.observeBrowserStream(
+    "browser-1",
+    { width: 390, height: 600 },
+    () => {},
+    { signal: reactNativeSignal(controller) },
+  );
+
+  expect(mock.sent.map(assertStr).join("\n")).toContain("browser.stream.subscribe.request");
+  void subscription.release();
+});
+
+test("throwIfSignalAborted throws the reason, else an AbortError, and nothing while live", () => {
+  const controller = new AbortController();
+  expect(() => throwIfSignalAborted(reactNativeSignal(controller))).not.toThrow();
+  expect(() => throwIfSignalAborted(undefined)).not.toThrow();
+
+  controller.abort();
+  expect(() => throwIfSignalAborted(reactNativeSignal(controller))).toThrow(
+    expect.objectContaining({ name: "AbortError" }),
+  );
+
+  const withReason = new AbortController();
+  const reason = new Error("closed");
+  withReason.abort(reason);
+  expect(() => throwIfSignalAborted(withReason.signal)).toThrow(reason);
 });

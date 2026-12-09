@@ -18,7 +18,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { EditingTextInput } from "@/components/ui/text-input";
 import type { Theme } from "@/styles/theme";
 import {
   assigneeLabel,
@@ -31,12 +30,9 @@ import {
   type JiraFilters,
 } from "./jira-tasks-model";
 import { GROUPON_TASKS } from "./strings";
+import { GrouponTextInput } from "./text-input";
 
 const ThemedChevron = withUnistyles(ChevronDown);
-const ThemedInput = withUnistyles(EditingTextInput, (theme: Theme) => ({
-  placeholderTextColor: theme.colors.foregroundMuted,
-  selectionColor: theme.colors.foreground,
-}));
 const mutedMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 
 interface BarProps {
@@ -254,7 +250,7 @@ function MoreFilters({ value, onApply }: { value: string; onApply: (more: string
   }, []);
   const apply = useCallback(() => onApply(typed.current), [onApply]);
   return (
-    <ThemedInput
+    <GrouponTextInput
       initialValue={value}
       onChangeText={remember}
       onSubmitEditing={apply}

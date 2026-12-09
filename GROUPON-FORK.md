@@ -231,7 +231,8 @@ Electron's own scheme and the phone apps keep the old paths.
 A small card says so (`groupon/install-card.tsx`, its model `groupon/install-card-model.ts`): on
 iOS Safari not yet installed, the three steps with the Share icon; on Android Chrome, an Install
 button bound to the browser's `beforeinstallprompt` (`groupon/install-prompt.ts` keeps the event from
-the moment the page loads). It sits under the gate's sign-in and vault steps with "Not now"
+the moment the page loads, on the web only: React Native's global `window` has no `addEventListener`,
+and listening there crashed the phone app at start). It sits under the gate's sign-in and vault steps with "Not now"
 (remembered on the device, `installCardDismissed`) and in Settings > Groupon as Home screen, where
 it has no dismissal so the steps stay reachable. Nothing shows in the Electron window, a phone app or a
 desktop browser, nor once launched from the home screen (`navigator.standalone` or
@@ -573,7 +574,8 @@ while it is used (`groupon/collapse-while-typing.tsx`).
 ## Your access and the Standards page
 
 The home page (`screens/open-project-screen.tsx`) carries Your access beside its tiles on a wide
-window and above them on a narrow one (`groupon/home-access.tsx`, its words in
+window and above them on a narrow one, never on a phone ([The phone](#the-phone-projects-first-the-rest-behind-one-icon))
+(`groupon/home-access.tsx`, its words in
 `groupon/home-access-model.ts`): every Encore app the platform hands out with the person's standing
 and Ask for access (the plugin's `groupon.encore-apps` and `groupon.encore-request-access`), and per
 GitHub host the organisations and teams the person is in, the command that signs gh in where it is
@@ -639,6 +641,47 @@ The heading folds the section and the limits below it to two lines (owner, 2026-
 "Connected computers · 3 online", then one line naming each account with its fullest limit
 ("zaruba 90% · info3 85%"). Pressing either line unfolds both; the choice is kept on the device
 (`footerPanelCollapsed` in `groupon/preferences.ts`; the lines in `groupon/sidebar-fold-model.ts`).
+
+## The phone: projects first, the rest behind one icon
+
+On a phone (`useIsCompactFormFactor`) the person wants a workspace and its chat, so the desktop's
+extras step aside (owner, 2026-12-08: "the person only wants the list of projects, the workspaces
+under them, and to write to the AI there"). The home page keeps only Add a project and From GitHub:
+History, Import session, Set up
+providers, Your phone, Standards, Improve this repository and Your access stay on the desktop. The
+sidebar's footer keeps its line of icons; the update row, Connected computers and the subscriptions
+wait behind the Usage icon, whose colour still shows the fullest limit, and unfold above it on a
+press (`components/left-sidebar.tsx`, `SidebarFooter`'s `phone`). They fold again whenever the
+sidebar mounts. A window of any width keeps them in the footer.
+
+The composer gives its width to the model and the count. On a phone the Changes pill above it shows
+only its count and leaves "Worktree · All" to the Changes sheet it opens, since that label pushed
+the plugins' pills under it (`composer/diff-stat-pill.tsx`). The chat's display mode is the eye
+alone, brighter while Live or Output filters the chat, so the model's name stops reading "Op…"
+(`groupon/chat-display-mode-control.tsx`).
+
+A phone's header floats over the content and carries the status bar's inset itself, so the notice
+that a workspace's computer is not connected floats below it on an opaque card instead of sitting in
+flow under the clock (`screens/workspace/workspace-screen.tsx`, `WorkspaceComputerNotice`).
+
+The home page named each Mac the window could not reach with the transport's own error, in red
+("The operation couldn't be completed. Socket is not connected"), on every network change of a
+phone. It now says "<Mac> is not connected, reconnecting…" in the warning colour; a wide window keeps
+the transport's reason under it, small and muted (`screens/open-project-screen.tsx`, `HostError`).
+
+## The vault opens in a moment on iOS
+
+Hermes has no WebCrypto, and the pure-JS PBKDF2 needed about 80 s for the vault's 600,000 rounds on
+an iPhone 12, behind a spinner. The local Expo module `packages/app/modules/groupon-pbkdf2` derives
+the key through CommonCrypto on the module's background queue: 155 ms on the same phone. Bytes cross
+the bridge as base64, so CommonCrypto gets the passphrase's NFC UTF-8 exactly as the JS engines do
+(`crypto.test.ts` pins the three engines to the CLI's vault). `groupon/crypto.ts` prefers WebCrypto,
+then the module, then pure JS; Android has no module yet and stays on pure JS. A new native module
+needs a rebuilt dev client (`pod install`, then the Xcode build); Metro alone does not bring it.
+
+The Groupon screens' text fields (`groupon/text-input.tsx`, `GrouponTextInput`) carry SearchField's
+placeholder and selection colours: without them iOS draws the placeholder in its light-mode grey,
+which all but disappears on the dark surface.
 
 ## Improve this repository
 
@@ -1240,6 +1283,11 @@ button remains available if opening fails or the browser tab is closed. Opening 
 not stop approval polling. Browser and phone device sign-in still require the link's tap,
 because Safari blocks scripted pop-ups. A cancelled flow opens no browser.
 
+Under the button the card names the whole link without its scheme
+(`sso.livingsocial.com/device?code=…`), selectable, for a person who approves on another device.
+The page refuses a visit without the code ("Missing code. Copy the full link from your tool."), so
+the line never names the bare page (`device-sign-in-model.ts`, `openLinkLine`).
+
 ## Retained chat rows discard obsolete heights
 
 A history message replaced under the same id discards its measured height even when it is
@@ -1462,7 +1510,11 @@ other windows see a stream of it:
   (`hosted-browser-surface.tsx`: presented into the pane while the tab is on screen, parked in the
   resident host otherwise, native input); any other tab shows the stream
   (`remote-browser-surface`: the picture letterboxed and never upscaled, pointer, wheel, key and
-  paste input mapped to the page's CSS pixels, each frame acknowledged after it is drawn). The page
+  paste input mapped to the page's CSS pixels, each frame acknowledged after it is drawn). On a
+  phone the pane keeps to what Hermes has: no window listener for Cmd+L
+  (`url-field-shortcut.ts`), no `AbortSignal.throwIfAborted` in the client's
+  `observeBrowserStream` (`throwIfSignalAborted`), and frames encoded with `btoa`, not Node's
+  `Buffer` (`picture-uri.ts`); each of the three had crashed the tab or left it blank. The page
   host (`desktop/browser/host/page-host.ts`) is mounted by `runtime/host-runtime.ts` for the daemon
   on this Mac alone (`groupon/browser-host-placement.ts`), in an Electron window of the owner, when
   the daemon says `features.browserPageHost`: it makes each page as a resident webview

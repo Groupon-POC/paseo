@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the { G } mark; the History tile; the From GitHub tile; Your phone in place of Pair device; Your access wraps under the tiles rather than being cut; the Improve this repository tile.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the { G } mark; the History tile; the From GitHub tile; Your phone in place of Pair device; Your access wraps under the tiles rather than being cut; the Improve this repository tile. On a phone the home keeps only Add a project and From GitHub (owner, 2026-12-08). A Mac the window cannot reach is named in plain words, its transport error only on a wide window.
 import { useHosts, useHostRuntimeLastError } from "@/runtime/host-runtime";
 import { useCallback, useEffect, useState, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
@@ -17,6 +17,7 @@ import {
 import { ThemedGrouponMark } from "@/groupon/groupon-mark";
 import { HUB_HISTORY_ROUTE } from "@/groupon/history-screen";
 import {
+  GROUPON_COMPUTER_NOTICE,
   GROUPON_GITHUB,
   GROUPON_HISTORY,
   GROUPON_IMPROVE,
@@ -102,7 +103,12 @@ export function OpenProjectScreen() {
             <ThemedGrouponMark size={96} />
           </View>
           {hosts.map((host) => (
-            <HostError key={host.serverId} serverId={host.serverId} label={host.label} />
+            <HostError
+              key={host.serverId}
+              serverId={host.serverId}
+              label={host.label}
+              showReason={!isCompactLayout}
+            />
           ))}
           <View style={styles.home}>
             <View style={styles.tiles}>
@@ -122,52 +128,56 @@ export function OpenProjectScreen() {
                 testID="open-project-groupon-github"
                 accent
               />
-              <HomeTile
-                icon={History}
-                title={GROUPON_HISTORY.title}
-                description={GROUPON_HISTORY.openHint}
-                onPress={handleOpenHistory}
-                testID="open-project-hub-history"
-              />
-              <HomeTile
-                icon={Inbox}
-                title={t("openProject.tiles.importSession.title")}
-                description={t("openProject.tiles.importSession.description")}
-                onPress={importSession.open}
-                testID="open-project-import-session"
-              />
-              <HomeTile
-                icon={Plug}
-                title={t("openProject.tiles.setupProviders.title")}
-                description={t("openProject.tiles.setupProviders.description")}
-                onPress={handleOpenProviders}
-                testID="open-project-setup-providers"
-              />
-              {localServerId ? (
-                <HomeTile
-                  icon={Smartphone}
-                  title={GROUPON_PHONE.title}
-                  description={GROUPON_PHONE.tileDescription}
-                  onPress={handleOpenPhone}
-                  testID="open-project-phone"
-                />
-              ) : null}
-              <HomeTile
-                icon={BookOpen}
-                title={GROUPON_STANDARDS.title}
-                description={GROUPON_STANDARDS.tileDescription}
-                onPress={handleOpenStandards}
-                testID="open-project-standards"
-              />
-              <HomeTile
-                icon={WandSparkles}
-                title={GROUPON_IMPROVE.title}
-                description={GROUPON_IMPROVE.tileDescription}
-                onPress={handleOpenImprove}
-                testID="open-project-improve-repository"
-              />
+              {isCompactLayout ? null : (
+                <>
+                  <HomeTile
+                    icon={History}
+                    title={GROUPON_HISTORY.title}
+                    description={GROUPON_HISTORY.openHint}
+                    onPress={handleOpenHistory}
+                    testID="open-project-hub-history"
+                  />
+                  <HomeTile
+                    icon={Inbox}
+                    title={t("openProject.tiles.importSession.title")}
+                    description={t("openProject.tiles.importSession.description")}
+                    onPress={importSession.open}
+                    testID="open-project-import-session"
+                  />
+                  <HomeTile
+                    icon={Plug}
+                    title={t("openProject.tiles.setupProviders.title")}
+                    description={t("openProject.tiles.setupProviders.description")}
+                    onPress={handleOpenProviders}
+                    testID="open-project-setup-providers"
+                  />
+                  {localServerId ? (
+                    <HomeTile
+                      icon={Smartphone}
+                      title={GROUPON_PHONE.title}
+                      description={GROUPON_PHONE.tileDescription}
+                      onPress={handleOpenPhone}
+                      testID="open-project-phone"
+                    />
+                  ) : null}
+                  <HomeTile
+                    icon={BookOpen}
+                    title={GROUPON_STANDARDS.title}
+                    description={GROUPON_STANDARDS.tileDescription}
+                    onPress={handleOpenStandards}
+                    testID="open-project-standards"
+                  />
+                  <HomeTile
+                    icon={WandSparkles}
+                    title={GROUPON_IMPROVE.title}
+                    description={GROUPON_IMPROVE.tileDescription}
+                    onPress={handleOpenImprove}
+                    testID="open-project-improve-repository"
+                  />
+                </>
+              )}
             </View>
-            <HomeAccess />
+            {isCompactLayout ? null : <HomeAccess />}
           </View>
         </View>
         <View style={styles.communityRow}>
@@ -179,13 +189,29 @@ export function OpenProjectScreen() {
   );
 }
 
-function HostError({ serverId, label }: { serverId: string; label: string }) {
+/**
+ * Groupon Desk: the transport's own error ("The operation couldn't be completed. Socket is not
+ * connected") told a person nothing, in red, once per Mac on every network change of a phone. The
+ * line says the Mac is not connected and that the window reconnects; a wide window keeps the reason
+ * under it for whoever debugs.
+ */
+function HostError({
+  serverId,
+  label,
+  showReason,
+}: {
+  serverId: string;
+  label: string;
+  showReason: boolean;
+}) {
   const error = useHostRuntimeLastError(serverId);
-  return error ? (
-    <Text accessibilityRole="alert" style={styles.hostError}>
-      {label}: {error}
-    </Text>
-  ) : null;
+  if (!error) return null;
+  return (
+    <View style={styles.hostError} accessibilityRole="alert">
+      <Text style={styles.hostErrorLine}>{GROUPON_COMPUTER_NOTICE.homeLine(label)}</Text>
+      {showReason ? <Text style={styles.hostErrorReason}>{error}</Text> : null}
+    </View>
+  );
 }
 
 interface HomeTileProps {
@@ -258,9 +284,18 @@ const styles = StyleSheet.create((theme) => ({
     marginBottom: theme.spacing[8],
   },
   hostError: {
-    color: theme.colors.destructive,
-    fontSize: theme.fontSize.base,
     maxWidth: 452,
+    alignItems: "center",
+    gap: theme.spacing[1],
+  },
+  hostErrorLine: {
+    color: theme.colors.statusWarning,
+    fontSize: theme.fontSize.base,
+    textAlign: "center",
+  },
+  hostErrorReason: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
     textAlign: "center",
   },
   home: {

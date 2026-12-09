@@ -658,7 +658,10 @@ The composer gives its width to the model and the count. On a phone the Changes 
 only its count and leaves "Worktree · All" to the Changes sheet it opens, since that label pushed
 the plugins' pills under it (`composer/diff-stat-pill.tsx`). The chat's display mode is the eye
 alone, brighter while Live or Output filters the chat, so the model's name stops reading "Op…"
-(`groupon/chat-display-mode-control.tsx`).
+(`groupon/chat-display-mode-control.tsx`). A plugin's pill in that row shows its icon alone on a
+phone, as a header button already did; the subscription pill had read "z…", the first letter of the
+account's e-mail. Its title stays the accessibility label and opens the same menu
+(`plugins/buttons/model.ts`, `buttonLabel`).
 
 A phone's header floats over the content and carries the status bar's inset itself, so the notice
 that a workspace's computer is not connected floats below it on an opaque card instead of sitting in

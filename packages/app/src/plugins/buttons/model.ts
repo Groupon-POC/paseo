@@ -1,3 +1,4 @@
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): `buttonLabel`, so a composer pill shows its icon alone on a phone.
 import type {
   PluginText,
   PluginButtonBehavior,
@@ -186,4 +187,19 @@ export function buttonMatches(
     entry.context.context === "agent" &&
     entry.context.agentId === agentId
   );
+}
+
+/**
+ * The text a button shows beside its icon. A header button shows its label, a composer pill its
+ * label or else its title. On a phone (`compact`) neither shows text: the composer's pill row has
+ * no room, and a label squeezed to its first letter says nothing. The title stays the
+ * accessibility label and the tooltip.
+ */
+export function buttonLabel(
+  placement: ButtonPlacement,
+  compact: boolean,
+  button: Pick<ResolvedPluginButton, "label" | "title">,
+): string | undefined {
+  if (compact) return undefined;
+  return placement === "composer" ? (button.label ?? button.title) : button.label;
 }

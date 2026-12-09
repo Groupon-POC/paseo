@@ -642,6 +642,33 @@ The heading folds the section and the limits below it to two lines (owner, 2026-
 ("zaruba 90% · info3 85%"). Pressing either line unfolds both; the choice is kept on the device
 (`footerPanelCollapsed` in `groupon/preferences.ts`; the lines in `groupon/sidebar-fold-model.ts`).
 
+## A host the window cannot reach: removed by hand, never shown live
+
+A person can always remove what sits on a Mac the window cannot reach: offline, unreachable, or
+forgotten on the hub with its cache still in the sidebar (owner, 2026-12-09; ENC-14772, the
+workspace "Constant refactoring" left on a dismantled seat of factory-01).
+
+- **Archive.** The row leaves the sidebar at once, before any daemon answers. A host with no live
+  connection (`isHostReachable` in `groupon/unreachable-host.ts`) is not asked at all; a connected
+  daemon that stays silent for 15 s (`awaitDaemonAnswer` in `groupon/daemon-answer.ts`; Paseo waited
+  up to the client's 10 minutes, the request queued while "connecting") counts as unreachable. Either
+  way the workspace goes to the hub's archive (`POST /user/groupon_desk/work/workspaces/:id/archive`,
+  which archives at once for a Mac Core forgot) when the hub still lists it, and the row stays gone.
+  A daemon that answers keeps Paseo's path: its refusal brings the row back with the error. The
+  dirty-worktree question before Archive is asked only of a reachable host.
+- **Remove project.** The same rule per host (`removeProjectFromHosts` in
+  `projects/project-remove.ts`): a host without a live connection, or silent for 15 s, loses the
+  project and its workspaces from the window's replica cache (`removeProjectSnapshot`, committed like a
+  daemon's own removal) and hands the workspaces to the hub's archive (`removeProjectUnreached`). The
+  readiness check does not ask such a host whether it supports removal.
+- **No live dot.** A workspace on a host whose connection is not online shows idle in the sidebar,
+  whatever its cached status (`hostConnected` in `workspace-status/index.ts`, the set from
+  `groupon/connected-hosts.ts`), a collapsed project takes its dot only from connected hosts, and
+  the background pulse stops with the connection.
+
+A workspace the hub never knew, on a host that comes back, returns to the sidebar with the host's
+next snapshot: the window removed only its cached copy.
+
 ## The phone: projects first, the rest behind one icon
 
 On a phone (`useIsCompactFormFactor`) the person wants a workspace and its chat, so the desktop's

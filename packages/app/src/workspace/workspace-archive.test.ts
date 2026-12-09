@@ -1,3 +1,4 @@
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a host the window cannot reach, or a daemon silent past the deadline, never brings an archived row back.
 import { seedSessionHosts } from "@/test/seed-session";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
@@ -171,6 +172,79 @@ describe("archiveWorkspaceOptimistically", () => {
   });
 });
 
+describe("archiving on a host the window cannot reach (Groupon Desk)", () => {
+  it("removes the workspace at once without a client and hands it to the hub", async () => {
+    const archived = workspace();
+    getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, [archived]);
+    const archiveUnreached = vi.fn(async () => {});
+
+    const outcome = await archiveWorkspaceOptimistically({
+      client: null,
+      workspace: target(),
+      archiveUnreached,
+    });
+
+    expect(outcome).toBe("removed_locally");
+    expect(storedWorkspace(archived.id)).toBeUndefined();
+    expect(archiveUnreached).toHaveBeenCalledWith([
+      {
+        serverId: SERVER_ID,
+        workspaceId: archived.id,
+        workspaceDirectory: archived.workspaceDirectory,
+      },
+    ]);
+  });
+
+  it("does not wait on a daemon that does not answer: the row stays gone and the hub archives it", async () => {
+    vi.useFakeTimers();
+    try {
+      const archived = workspace();
+      getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, [archived]);
+      const archiveUnreached = vi.fn(async () => {});
+      const client = createClient(vi.fn(() => new Promise<ArchiveWorkspacePayload>(() => {})));
+
+      const archive = archiveWorkspaceOptimistically({
+        client,
+        workspace: target(),
+        archiveUnreached,
+        deadlineMs: 15_000,
+      });
+      await vi.advanceTimersByTimeAsync(15_000);
+
+      await expect(archive).resolves.toBe("removed_locally");
+      expect(storedWorkspace(archived.id)).toBeUndefined();
+      expect(archiveUnreached).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not ask the hub when the daemon answers", async () => {
+    const archived = workspace();
+    getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, [archived]);
+    const archiveUnreached = vi.fn(async () => {});
+    const client = createClient(vi.fn(async () => archivePayload({ workspaceId: archived.id })));
+
+    await expect(
+      archiveWorkspaceOptimistically({ client, workspace: target(), archiveUnreached }),
+    ).resolves.toBe("archived");
+    expect(archiveUnreached).not.toHaveBeenCalled();
+  });
+
+  it("archives a workspace without a client in a batch instead of failing it", async () => {
+    const first = workspace({ id: "workspace-1" });
+    getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, [first]);
+
+    const failures = await archiveWorkspacesOptimistically({
+      getClient: () => null,
+      workspaces: [target({ workspaceId: first.id })],
+    });
+
+    expect(failures).toEqual([]);
+    expect(storedWorkspace(first.id)).toBeUndefined();
+  });
+});
+
 describe("archiveWorkspacesOptimistically", () => {
   it("returns failures and restores only the workspaces whose archive failed", async () => {
     const first = workspace({ id: "workspace-1" });
@@ -213,7 +287,7 @@ describe("archiveWorkspacesOptimistically", () => {
 
     const archivedByServer = new Map<string, string[]>();
     const clientFor = (serverId: string) =>
-      createClient(async (workspaceId) => {
+      createClient(async (workspaceId: string) => {
         archivedByServer.set(serverId, [...(archivedByServer.get(serverId) ?? []), workspaceId]);
         return archivePayload({ workspaceId });
       });

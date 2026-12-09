@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): one sidebar heading per known repository, retaining all checkout and workspace identities.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): one sidebar heading per known repository, retaining all checkout and workspace identities. A collapsed project's status counts no workspace of a host the window is not connected to as live.
 /** Reads host directories and projects their workspaces under logical repository headings. */
 import { useHostFeatureMap } from "@/runtime/host-features";
 import { useCallback, useEffect, useMemo } from "react";
@@ -27,6 +27,7 @@ import { useHubMachinesStore, type HubMachineView } from "@/groupon/hub-sync";
 import { macPickerOptions } from "@/groupon/mac-picker-model";
 import { useRepositoryEntries } from "@/groupon/repository-entries";
 import { groupSidebarRepositories } from "@/groupon/sidebar-repositories-model";
+import { useConnectedServerIds } from "@/groupon/connected-hosts";
 
 export {
   appendMissingOrderKeys,
@@ -65,6 +66,11 @@ export function useSidebarProjectStatusBucket(input: {
   enabled: boolean;
 }): SidebarStateBucket | null {
   const { workspaces, enabled } = input;
+  const serverIds = useMemo(
+    () => Array.from(new Set(workspaces.map((workspace) => workspace.serverId))),
+    [workspaces],
+  );
+  const connectedServerIds = useConnectedServerIds(serverIds);
   const pendingCreateAttempts = useStoreWithEqualityFn(
     useCreateFlowStore,
     (state) => state.pendingByDraftId,
@@ -78,9 +84,10 @@ export function useSidebarProjectStatusBucket(input: {
         workspaces,
         sessions: state.sessions,
         pendingCreateAttempts,
+        connectedServerIds,
       });
     },
-    [enabled, pendingCreateAttempts, workspaces],
+    [connectedServerIds, enabled, pendingCreateAttempts, workspaces],
   );
 
   return useStoreWithEqualityFn(useSessionStore, selector, Object.is);

@@ -1,3 +1,4 @@
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): `removeProject` takes a project out of the replica on the window's word, for a host the window cannot reach.
 import type { OwnedSubscription } from "@getpaseo/client";
 import type {
   DaemonClient,
@@ -686,6 +687,11 @@ export class DirectorySync {
 
   removeWorkspace(workspaceId: string): void {
     const mutations = this.workspaces.removeWorkspaceSnapshot(workspaceId);
+    this.checkpoints?.commitDirectoryMutations(this.serverId, mutations);
+  }
+
+  removeProject(projectId: string): void {
+    const mutations = this.workspaces.removeProjectSnapshot(projectId);
     this.checkpoints?.commitDirectoryMutations(this.serverId, mutations);
   }
 

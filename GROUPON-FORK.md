@@ -1505,7 +1505,11 @@ other windows see a stream of it:
   (`hosted-browser-surface.tsx`: presented into the pane while the tab is on screen, parked in the
   resident host otherwise, native input); any other tab shows the stream
   (`remote-browser-surface`: the picture letterboxed and never upscaled, pointer, wheel, key and
-  paste input mapped to the page's CSS pixels, each frame acknowledged after it is drawn). The page
+  paste input mapped to the page's CSS pixels, each frame acknowledged after it is drawn). On a
+  phone the pane keeps to what Hermes has: no window listener for Cmd+L
+  (`url-field-shortcut.ts`), no `AbortSignal.throwIfAborted` in the client's
+  `observeBrowserStream` (`throwIfSignalAborted`), and frames encoded with `btoa`, not Node's
+  `Buffer` (`picture-uri.ts`); each of the three had crashed the tab or left it blank. The page
   host (`desktop/browser/host/page-host.ts`) is mounted by `runtime/host-runtime.ts` for the daemon
   on this Mac alone (`groupon/browser-host-placement.ts`), in an Electron window of the owner, when
   the daemon says `features.browserPageHost`: it makes each page as a resident webview

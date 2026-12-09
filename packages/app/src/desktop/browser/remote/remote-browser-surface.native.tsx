@@ -20,6 +20,7 @@ import {
   type DrawnFrameRect,
   type ViewerSize,
 } from "./remote-browser-input";
+import { pictureUri } from "./picture-uri";
 import { startBrowserStream, type RemoteBrowserFrame } from "./stream";
 import {
   VIEWER_JPEG_QUALITY,
@@ -34,11 +35,6 @@ interface DrawnPicture {
 
 const TAP_SLOP = 8;
 const NO_KEYS = { altKey: false, ctrlKey: false, metaKey: false, shiftKey: false };
-
-function pictureUri(frame: RemoteBrowserFrame): string {
-  const type = frame.header.format === "png" ? "image/png" : "image/jpeg";
-  return `data:${type};base64,${Buffer.from(frame.bytes).toString("base64")}`;
-}
 
 export function RemoteBrowserSurface({
   client,

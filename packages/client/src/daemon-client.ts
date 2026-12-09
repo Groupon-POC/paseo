@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): sendAgentMessage may name the prompt's author and origin; a relay rollover reconnects at once, unannounced; archiving a workspace outwaits its worktree's removal. The reconnect back-off starts over only after a connection stayed up 30 s, so a server that drops each connection at once is retried ever more slowly (ENC-12144). The daemon's browser tabs: list, create, close, navigate, viewport, input, the frame stream (`browser.*`); a window hosting their pages (`browser.page_host.*`, `browser.page.*`).
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): sendAgentMessage may name the prompt's author and origin; a relay rollover reconnects at once, unannounced; archiving a workspace outwaits its worktree's removal. The reconnect back-off starts over only after a connection stayed up 30 s, so a server that drops each connection at once is retried ever more slowly (ENC-12144). The daemon's browser tabs: list, create, close, navigate, viewport, input, the frame stream (`browser.*`); a window hosting their pages (`browser.page_host.*`, `browser.page.*`). The browser stream's abort check works with React Native's AbortSignal, which has no throwIfAborted.
 import {
   HOST_ROUTE_OPCODE,
   encodeHostRouteFrame,
@@ -1107,6 +1107,18 @@ class PingTimeoutError extends Error {
     super(`Ping timed out (${timeoutMs}ms)`);
     this.name = "PingTimeoutError";
   }
+}
+
+/**
+ * Groupon Desk: `AbortSignal.throwIfAborted`, which React Native's AbortSignal (Hermes) lacks:
+ * calling it there crashed the phone's browser tab ("undefined is not a function").
+ */
+export function throwIfSignalAborted(signal: AbortSignal | undefined): void {
+  if (!signal?.aborted) return;
+  if (signal.reason !== undefined) throw signal.reason;
+  const error = new Error("This operation was aborted");
+  error.name = "AbortError";
+  throw error;
 }
 
 function toTimeoutError(error: unknown, label: string, timeoutMs: number): Error {
@@ -6544,7 +6556,7 @@ export class DaemonClient {
     receive: (event: BrowserStreamEvent) => void,
     options?: { signal?: AbortSignal; requestId?: string },
   ): OwnedSubscription<BrowserStreamSubscribePayload> {
-    options?.signal?.throwIfAborted();
+    throwIfSignalAborted(options?.signal);
     const observation = this.observe(
       "browser.stream.subscribe.response",
       { type: "browser.stream.subscribe.request", browserId, viewer },

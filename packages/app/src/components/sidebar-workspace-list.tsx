@@ -1,6 +1,6 @@
 import { groupSidebarProjects } from "@/groupon/sidebar-project-sections";
 import { useProjectSectionsStore } from "@/groupon/sidebar-project-sections-store";
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a project row's "+" (new workspace) always shows, as in Conductor; its menu offers Improve this repository; a project's "+ New workspace" row is always under its last workspace, not only for a project with none. The "New workspace" row follows the sidebar's Show New workspace setting. "No project" leads the project list while it holds a chat and is hidden when empty.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a project row's "+" (new workspace) always shows, as in Conductor; its menu offers Improve this repository; a project's "+ New workspace" row is always under its last workspace, not only for a project with none. The "New workspace" row follows the sidebar's Show New workspace setting. "No project" leads the project list while it holds a chat and is hidden when empty. Remove project on a host the window cannot reach takes the project out of the window at once and archives its workspaces on the hub (`groupon/unreachable-host.ts`).
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import {
   View,
@@ -153,6 +153,7 @@ import { openExternalUrl } from "@/utils/open-external-url";
 import { useImproveRepositoryStore } from "@/groupon/improve-repository-store";
 import { GROUPON_IMPROVE } from "@/groupon/strings";
 import { useWorkspaceArchive } from "@/workspace/use-workspace-archive";
+import { isHostReachable, removeProjectUnreached } from "@/groupon/unreachable-host";
 import {
   getCurrentProjectRemoveReadiness,
   removeProjectFromHosts,
@@ -1756,24 +1757,26 @@ function ProjectBlock({
       }
 
       setIsRemovingProject(true);
-      const readiness = getCurrentProjectRemoveReadiness({
-        hosts: project.hosts,
-      });
+      const readiness = getCurrentProjectRemoveReadiness(
+        {
+          hosts: project.hosts,
+        },
+        isHostReachable,
+      );
       if (readiness.kind === "needs_host_update") {
         toast.error(t("sidebar.project.toasts.updateHostToRemove"));
         setIsRemovingProject(false);
         return;
       }
 
+      // A host the window is not connected to is never asked: the project leaves at once, archived on the hub.
       void removeProjectFromHosts({
         targets: readiness.targets,
-        getClient: (serverId) => getHostRuntimeStore().getClient(serverId),
+        getClient: (serverId) =>
+          isHostReachable(serverId) ? getHostRuntimeStore().getClient(serverId) : null,
+        removeLocally: removeProjectUnreached,
       })
         .then((outcome) => {
-          if (outcome.kind === "host_disconnected") {
-            toast.error(t("sidebar.project.toasts.hostDisconnected"));
-            return null;
-          }
           if (outcome.kind === "failed") {
             toast.error(t("sidebar.project.toasts.removeFailed"));
           }

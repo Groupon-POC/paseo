@@ -317,6 +317,18 @@ export function checkInPresence(
   );
 }
 
+/**
+ * Archive one of the person's hub workspaces: Core queues the archive for its Mac, or archives it at
+ * once when the hub no longer registers that Mac (no hand would take the command).
+ */
+export function archiveHubWorkspace(workspaceId: string): Promise<unknown> {
+  return grouponSend(
+    `/user/groupon_desk/work/workspaces/${encodeURIComponent(workspaceId)}/archive`,
+    "POST",
+    { issuedBy: ISSUED_BY },
+  );
+}
+
 /** Revoke one of the person's grants: the colleague is refused at once. */
 export function revokeShare(shareId: string): Promise<{ share: HubShare }> {
   return grouponSend(

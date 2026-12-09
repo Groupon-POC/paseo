@@ -1445,6 +1445,11 @@ attempt n waits `random() * min(60 s, 1 s * 2^n)`, at least a `Retry-After`, at 
   end here meanwhile (`RefusedRelaySessions`, ENC-14779: this window asked for one such session
   every 30 to 120 s on 8 December 2026). A ticket Core mints for it, a new sign-in or a sign-out
   ends the hold.
+- Coming back to the window (the app returns to the foreground) starts every stream's back-off over
+  and opens a stream that was waiting one out (`wakeCoreRelays`, called from `_layout.tsx`). The
+  failures a phone counts while it sleeps or has no network held its first stream up to a minute
+  after the person unlocked it, under "not connected, reconnecting…", because Paseo's client already
+  counts a waiting stream as connecting and does not open another. Refused sessions stay held.
 
 ## A browser tab lives on the hand, and every window sees the same one
 

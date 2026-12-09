@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the Groupon sign-in gate in front of the host runtime; the From GitHub sheet; no built-in daemon, the hand owns it; no Paseo update callout, updates arrive with Groupon Desk; the Improve this repository sheet; no built-in daemon, the hand owns it; the "New chat" shortcut's handler; the sheet Create PR opens for a branch with no ticket. Cmd+Shift+T brings back a closed chat (`groupon/use-reopen-closed-chat.ts`).
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the Groupon sign-in gate in front of the host runtime; the From GitHub sheet; no built-in daemon, the hand owns it; no Paseo update callout, updates arrive with Groupon Desk; the Improve this repository sheet; no built-in daemon, the hand owns it; the "New chat" shortcut's handler; the sheet Create PR opens for a branch with no ticket. Cmd+Shift+T brings back a closed chat (`groupon/use-reopen-closed-chat.ts`). Coming back to the window starts the Core relay back-off over (`wakeCoreRelays`).
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { useIsExplorerSidebarOpen } from "@/workspace-tabs/explorer-sidebar";
@@ -96,6 +96,7 @@ import { useGlobalNewWorkspaceAction } from "@/hooks/use-global-new-workspace-ac
 import { useLatchedBoolean } from "@/hooks/use-latched-boolean";
 import { useFaviconStatus } from "@/hooks/use-favicon-status";
 import { GrouponGate } from "@/groupon/gate";
+import { wakeCoreRelays } from "@/groupon/core-relay";
 import { useKeyboardShortcuts } from "@/hooks/use-keyboard-shortcuts";
 import { KeyboardShiftProvider } from "@/keyboard/shift";
 import { useCompactWebViewportZoomLock } from "@/hooks/use-compact-web-viewport-zoom-lock";
@@ -264,7 +265,17 @@ async function shouldStartBuiltInDaemon(): Promise<boolean> {
 function HostRuntimeBootstrapProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const store = getHostRuntimeStore();
-    return bindHostRuntimeAppState(store, AppState);
+    return bindHostRuntimeAppState(
+      {
+        setAppVisible: (visible) => {
+          // The relay sockets to the person's Macs open at once, not after the back-off they
+          // counted while the phone slept.
+          if (visible) wakeCoreRelays();
+          store.setAppVisible(visible);
+        },
+      },
+      AppState,
+    );
   }, []);
 
   useEffect(() => {

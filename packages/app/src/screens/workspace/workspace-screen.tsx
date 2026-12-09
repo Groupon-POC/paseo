@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a workspace a relaunch reopened that is gone leaves for the home page (useLeaveGoneRestoredWorkspace); the computer notice sits inset, closes with its X and says in plain words that the computer is not connected (WorkspaceComputerNotice). Back and forward through the tabs it showed (useWorkspaceTabHistory). Closing a chat's tab asks first in the window's own dialog (`groupon/close-chat-dialog.tsx`); its last chat takes the workspace along. Browser tabs live in the daemon on the agent's Mac when it hosts them (`desktop/browser/availability.ts`): listed, opened and closed through `useWorkspaceBrowsers` and reconciled like terminals; the Electron webview path stays for an old daemon.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a workspace a relaunch reopened that is gone leaves for the home page (useLeaveGoneRestoredWorkspace); the computer notice sits inset, closes with its X and says in plain words that the computer is not connected (WorkspaceComputerNotice); on a phone it floats below the header, clear of the status bar. Back and forward through the tabs it showed (useWorkspaceTabHistory). Closing a chat's tab asks first in the window's own dialog (`groupon/close-chat-dialog.tsx`); its last chat takes the workspace along. Browser tabs live in the daemon on the agent's Mac when it hosts them (`desktop/browser/availability.ts`): listed, opened and closed through `useWorkspaceBrowsers` and reconciled like terminals; the Electron webview path stays for an old daemon.
 import { useWorkspaceTabHistory } from "@/groupon/use-workspace-tab-history";
 import { useHostFeature } from "@/runtime/host-features";
 import {
@@ -212,7 +212,12 @@ import {
   useModifiedPanelTabIds,
 } from "@/panels/panel-instance-attributes";
 import { findAdjacentPane } from "@/utils/split-navigation";
-import { supportsDesktopPaneSplits, useIsCompactFormFactor } from "@/constants/layout";
+import {
+  HEADER_INNER_HEIGHT_MOBILE,
+  HEADER_TOP_PADDING_MOBILE,
+  supportsDesktopPaneSplits,
+  useIsCompactFormFactor,
+} from "@/constants/layout";
 import { getIsElectron, isNative, isWeb } from "@/constants/platform";
 import { buildHostRootRoute, buildSettingsHostRoute } from "@/utils/host-routes";
 import { useWorkspaceTerminals } from "@/screens/workspace/terminals/use-workspace-terminals";
@@ -779,6 +784,20 @@ function WorkspaceComputerNotice({
   const hubViews = useHubMachinesStore((state) => state.machines);
   const name = computerNameOf(hubViews, serverId) ?? getHostDisplayName(host ?? null, serverId);
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
+  // A phone's header floats over the content and carries the status bar's inset itself, so a
+  // notice in flow sat under the clock. There it floats below the header instead.
+  const isCompact = useIsCompactFormFactor();
+  const insets = useSafeAreaInsets();
+  const noticeStyle = useMemo(
+    () =>
+      isCompact
+        ? [
+            styles.computerNoticeFloating,
+            { top: insets.top + HEADER_TOP_PADDING_MOBILE + HEADER_INNER_HEIGHT_MOBILE },
+          ]
+        : styles.computerNotice,
+    [isCompact, insets.top],
+  );
   const shown = !connected || Boolean(error);
   const title = connected ? `Terminal on ${name}` : GROUPON_COMPUTER_NOTICE.title(name);
   const description = connected
@@ -792,7 +811,7 @@ function WorkspaceComputerNotice({
   const handleDismiss = useCallback(() => setDismissedKey(noticeKey), [noticeKey]);
   if (!shown || dismissedKey === noticeKey) return null;
   return (
-    <View style={styles.computerNotice}>
+    <View style={noticeStyle}>
       <Alert
         testID="workspace-computer-notice"
         size="sm"
@@ -3992,6 +4011,15 @@ const styles = StyleSheet.create((theme) => ({
     marginHorizontal: theme.spacing[3],
     marginTop: theme.spacing[2],
     marginBottom: theme.spacing[1],
+  },
+  // The Alert draws no background; over the chat it needs the screen's own.
+  computerNoticeFloating: {
+    position: "absolute",
+    left: theme.spacing[3],
+    right: theme.spacing[3],
+    zIndex: 10,
+    borderRadius: theme.borderRadius["2xl"],
+    backgroundColor: theme.colors.surface0,
   },
   container: {
     flex: 1,

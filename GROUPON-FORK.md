@@ -660,6 +660,10 @@ the plugins' pills under it (`composer/diff-stat-pill.tsx`). The chat's display 
 alone, brighter while Live or Output filters the chat, so the model's name stops reading "Op…"
 (`groupon/chat-display-mode-control.tsx`).
 
+A phone's header floats over the content and carries the status bar's inset itself, so the notice
+that a workspace's computer is not connected floats below it on an opaque card instead of sitting in
+flow under the clock (`screens/workspace/workspace-screen.tsx`, `WorkspaceComputerNotice`).
+
 ## The vault opens in a moment on iOS
 
 Hermes has no WebCrypto, and the pure-JS PBKDF2 needed about 80 s for the vault's 600,000 rounds on

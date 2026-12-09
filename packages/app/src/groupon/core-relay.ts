@@ -36,7 +36,8 @@
  *   starts the count over, so a relay that refuses or drops every socket is asked ever more
  *   slowly, up to a minute apart. The wait sits under Paseo's own reconnect timer (1.5 s doubling
  *   to 30 s, no jitter), which this socket cannot see; a close Paseo asked for on an open socket
- *   counts for nothing
+ *   counts for nothing. `wakeCoreRelays` starts every back-off over when the person returns to the
+ *   window, and a socket waiting one out opens at once
  * - `RefusedRelaySessions`: a Mac's session Core refused a ticket for with 403 (no Mac of the
  *   person's holds it, or its seat is revoked) ends its sockets here, without asking Core, five
  *   minutes after the first refusal and twice as long after each one in a row, up to an hour; a
@@ -126,6 +127,8 @@ export function coreRelayRoute(): CoreRelayRoute | null {
 }
 
 const relayBackoffs = new Map<string, Backoff>();
+/** The sockets waiting out their back-off, each as the call that ends its wait. */
+const backoffWaiters = new Set<() => void>();
 
 /** The back-off of one relay socket URL (one Mac), shared by every socket this window opens to it. */
 export function coreRelayBackoff(socketUrl: string): Backoff {
@@ -135,6 +138,18 @@ export function coreRelayBackoff(socketUrl: string): Backoff {
     relayBackoffs.set(socketUrl, backoff);
   }
   return backoff;
+}
+
+/**
+ * The person came back to the window (the app returned to the foreground): every Mac's back-off
+ * starts over and a socket waiting it out asks for its ticket now. The failures counted while the
+ * phone slept or had no network would otherwise hold the first socket up to a minute after the
+ * person looks, with Paseo's own client already past its timer. Core's refusals
+ * (`RefusedRelaySessions`) stay held: they do not change with the network.
+ */
+export function wakeCoreRelays(): void {
+  for (const backoff of relayBackoffs.values()) backoff.succeed();
+  for (const wake of backoffWaiters) wake();
 }
 
 /**
@@ -490,8 +505,11 @@ export class CoreRelaySocket implements WebSocketLike {
     if (wait <= 0) return;
     await new Promise<void>((resolve) => {
       this.#wakeFromBackoff = resolve;
+      backoffWaiters.add(resolve);
       this.#backoffWait = setTimeout(resolve, wait);
     });
+    if (this.#backoffWait !== null) clearTimeout(this.#backoffWait);
+    if (this.#wakeFromBackoff !== null) backoffWaiters.delete(this.#wakeFromBackoff);
     this.#backoffWait = null;
     this.#wakeFromBackoff = null;
   }

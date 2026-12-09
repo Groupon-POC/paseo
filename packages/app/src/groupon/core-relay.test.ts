@@ -14,8 +14,10 @@ import {
   RefusedRelaySessions,
   coreRelayEndpoint,
   realtimeRelayProtocols,
+  coreRelayBackoff,
   realtimeRelayTarget,
   unwrapFromCore,
+  wakeCoreRelays,
   withCoreRelay,
   wrapForCore,
   type CoreRelayRoute,
@@ -559,6 +561,41 @@ describe("CoreRelaySocket under an overloaded relay", () => {
     expect(waiting.readyState).toBe(0);
     await vi.advanceTimersByTimeAsync(1);
     expect(make).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the person coming back to the window", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("starts every Mac's back-off over, and a socket waiting it out asks for its ticket at once", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    const backoff = coreRelayBackoff(TARGET.url);
+    for (let i = 0; i < 6; i += 1) backoff.fail();
+    expect(backoff.waitMs()).toBe(16_000);
+    const route = routeWith(["v1.t.s"]);
+    const make = vi.fn((url: string, protocols: string[]) => new FakeUpstream(url, protocols));
+    const waiting = new CoreRelaySocket(TARGET, route, make);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(route.asked).toHaveLength(0);
+
+    wakeCoreRelays();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(backoff.attempt).toBe(0);
+    expect(route.asked).toEqual([TARGET.ticketRequest]);
+    expect(make).toHaveBeenCalledTimes(1);
+    expect(waiting.readyState).toBe(0);
+  });
+
+  it("keeps a session Core refused held", async () => {
+    const refused = new RefusedRelaySessions();
+    refused.refused(TARGET.ticketRequest.serverId);
+    wakeCoreRelays();
+    expect(refused.heldMs(TARGET.ticketRequest.serverId)).toBe(REFUSED_SESSION_HOLD_MS);
   });
 });
 

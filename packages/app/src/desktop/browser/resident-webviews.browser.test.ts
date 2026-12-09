@@ -1,3 +1,4 @@
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a resident webview has a browser's white canvas behind its page.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   applyInactiveBrowserWebviewViewport,
@@ -161,6 +162,28 @@ describe("resident browser webviews", () => {
       mode: "responsive",
     });
     expect(webview.parentElement).toBe(permanentParent);
+  });
+
+  it("gives a page that paints no background a browser's white canvas, parked or presented", () => {
+    const webview = ensureTestBrowser({
+      browserId: "browser-canvas",
+      workspaceId: "workspace-canvas",
+      url: "https://appstoreconnect.apple.com",
+    });
+    if (!webview) {
+      throw new Error("Expected resident browser webview");
+    }
+    expect(getComputedStyle(webview).backgroundColor).toBe("rgb(255, 255, 255)");
+
+    const anchor = document.createElement("div");
+    Object.defineProperty(anchor, "getBoundingClientRect", {
+      value: () => ({ left: 0, top: 0, width: 800, height: 600 }),
+    });
+    presentBrowserWebview("browser-canvas", webview, anchor, anchor, { mode: "responsive" });
+    expect(getComputedStyle(webview).backgroundColor).toBe("rgb(255, 255, 255)");
+
+    releaseResidentBrowserWebview("browser-canvas", webview);
+    expect(getComputedStyle(webview).backgroundColor).toBe("rgb(255, 255, 255)");
   });
 
   it("clips an oversized fixed viewport to its pane without resizing the webview", () => {

@@ -1579,7 +1579,10 @@ other windows see a stream of it:
   `did-attach`, and only at that `did-attach` does Electron's main process start loading the
   webview's `src`. So `open` answers once the webview holds its first document (a URL, no load
   in progress); answering earlier let the `src` load overtake the daemon's first `goto`, and the
-  tab stayed on about:blank (the owner's window, 2026-12-04). A daemon without
+  tab stayed on about:blank (the owner's window, 2026-12-04). A resident webview has a white
+  background (`PAGE_CANVAS_BACKGROUND`): Electron's guest is transparent, so a page that paints no
+  background of its own showed the dark window through it (App Store Connect, the owner's window,
+  2026-12-09). A daemon without
   `features.daemonBrowser` keeps the old Electron webview path, tagged `COMPAT(daemonBrowser)`,
   planned out on 2027-06-01; a window on such a daemon still registers as its browser automation
   host.

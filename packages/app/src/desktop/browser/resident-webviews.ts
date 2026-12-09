@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): an attached guest is registered once Electron can name its WebContents id, which can come a moment after `did-attach`.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): an attached guest is registered once Electron can name its WebContents id, which can come a moment after `did-attach`. A page that paints no background of its own shows a browser's white canvas, not the window behind the webview (`PAGE_CANVAS_BACKGROUND`).
 import {
   getDesktopHost,
   type DesktopAttachedBrowserRegistration,
@@ -54,6 +54,12 @@ function getBrowserBridge(override?: BrowserWebviewProfileHost): BrowserWebviewP
   return browser;
 }
 
+/**
+ * What a page that paints no background of its own shows: a browser's white canvas. Electron's
+ * webview guest is transparent, so such a page (App Store Connect is one) otherwise shows the
+ * dark window through it.
+ */
+export const PAGE_CANVAS_BACKGROUND = "#ffffff";
 /** How long an attached guest may take to tell its WebContents id before its registration gives up. */
 const ATTACHED_REGISTRATION_TIMEOUT_MS = 20_000;
 /** How often a webview is asked again for its WebContents id while Electron has not set it yet. */
@@ -245,7 +251,7 @@ function applyResidentWebviewStyle(webview: HTMLElement, browserId: string | nul
   webview.style.width = `${dimensions.width}px`;
   webview.style.height = `${dimensions.height}px`;
   webview.style.border = "0";
-  webview.style.background = "transparent";
+  webview.style.background = PAGE_CANVAS_BACKGROUND;
   webview.style.position = "absolute";
   webview.style.left = "0";
   webview.style.top = "0";
@@ -284,7 +290,7 @@ function applyBrowserWebviewDimensions(
 ): void {
   webview.style.display = "flex";
   webview.style.border = "0";
-  webview.style.background = "transparent";
+  webview.style.background = PAGE_CANVAS_BACKGROUND;
   webview.style.flex = "0 0 auto";
   webview.style.width = `${Math.max(1, Math.round(dimensions.width))}px`;
   webview.style.height = `${Math.max(1, Math.round(dimensions.height))}px`;

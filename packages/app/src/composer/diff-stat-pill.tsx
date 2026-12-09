@@ -1,8 +1,9 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): when the count grows, what it grew by bursts above the pill and is drawn into it (groupon/diff-burst). The pill opens with the comparison it counts, switched from the Changes panel's menu, and says None when that comparison has no changes; switching it never bursts; a burst falls into the count, not the pill's middle.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): when the count grows, what it grew by bursts above the pill and is drawn into it (groupon/diff-burst). The pill opens with the comparison it counts, switched from the Changes panel's menu, and says None when that comparison has no changes; switching it never bursts; a burst falls into the count, not the pill's middle. On a phone the pill leaves the comparison's menu to the Changes sheet it opens, so the row above the composer fits.
 import { memo, useCallback, useMemo, useState, type ReactElement } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { DiffStat } from "@/components/diff-stat";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { composerPillStyles } from "@/composer/pill-styles";
 import { useVisibleWorkspaceDiffStat } from "@/composer/workspace-diff-stat";
 import { DiffBurst } from "@/groupon/diff-burst";
@@ -85,9 +86,13 @@ export const WorkspaceDiffStatPill = memo(function WorkspaceDiffStatPill({
 }): ReactElement {
   const diffStat = useVisibleWorkspaceDiffStat(serverId, workspaceId);
   const { comparison } = useWorkingDiffComparison({ serverId, workspaceId, cwd: "" });
+  // A phone's row holds Share, the subagents and the plugins' pills too; "Worktree · All" pushed
+  // them under each other. The Changes sheet the pill opens carries the same menu.
+  const isCompact = useIsCompactFormFactor();
   const modeMenu = useMemo(
-    () => <WorkspaceDiffModeMenu serverId={serverId} workspaceId={workspaceId} />,
-    [serverId, workspaceId],
+    () =>
+      isCompact ? null : <WorkspaceDiffModeMenu serverId={serverId} workspaceId={workspaceId} />,
+    [isCompact, serverId, workspaceId],
   );
   return (
     <ComposerDiffStatPill

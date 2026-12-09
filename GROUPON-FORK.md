@@ -654,6 +654,12 @@ wait behind the Usage icon, whose colour still shows the fullest limit, and unfo
 press (`components/left-sidebar.tsx`, `SidebarFooter`'s `phone`). They fold again whenever the
 sidebar mounts. A window of any width keeps them in the footer.
 
+The composer gives its width to the model and the count. On a phone the Changes pill above it shows
+only its count and leaves "Worktree · All" to the Changes sheet it opens, since that label pushed
+the plugins' pills under it (`composer/diff-stat-pill.tsx`). The chat's display mode is the eye
+alone, brighter while Live or Output filters the chat, so the model's name stops reading "Op…"
+(`groupon/chat-display-mode-control.tsx`).
+
 ## The vault opens in a moment on iOS
 
 Hermes has no WebCrypto, and the pure-JS PBKDF2 needed about 80 s for the vault's 600,000 rounds on

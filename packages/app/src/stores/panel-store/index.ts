@@ -1,3 +1,4 @@
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a phone starts at the list of workspaces, not the chat it reopened.
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -105,8 +106,10 @@ function setMobilePanelTargetPatch(
 export const usePanelStore = create<PanelState>()(
   persist(
     (set) => ({
-      // Mobile always starts at agent view
-      mobilePanel: { target: "agent", revision: 0 },
+      // Groupon Desk: a phone starts at the list of projects and their workspaces (owner,
+      // 2026-12-10); the chat it reopened waits behind it. Opening a chat from a notification or
+      // the list reveals the chat (`revealWorkspaceTab`, `navigateToWorkspace`).
+      mobilePanel: { target: "agent-list", revision: 0 },
 
       // Desktop defaults based on platform
       desktop: {

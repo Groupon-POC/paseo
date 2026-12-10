@@ -1,10 +1,11 @@
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): tests for `buttonLabel`.
 import { defineTranslations } from "@getpaseo/plugin/client";
 import { PluginTranslationRuntime } from "@getpaseo/plugin/client/host";
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import type { PluginButton } from "@getpaseo/plugin/client";
 import type { InstalledPlugin } from "../types";
-import { PluginButtonStore, buttonMatches } from "./model";
+import { PluginButtonStore, buttonLabel, buttonMatches } from "./model";
 
 function installation(): InstalledPlugin {
   return {
@@ -253,4 +254,24 @@ it("keeps the previous descriptor after rejecting an invalid update", () => {
   expect(buttons.getSnapshot()[0].button.title).toBe("Review");
   registration.remove();
   plugin.i18n.dispose();
+});
+
+describe("a plugin button's text", () => {
+  const subscription = {
+    label: "zaruba@example.com",
+    title: "Claude Code on Mac is signed in as zaruba@example.com",
+  };
+
+  it("shows a header button's label and a composer pill's label or title on a wide window", () => {
+    expect(buttonLabel("header", false, subscription)).toBe("zaruba@example.com");
+    expect(buttonLabel("header", false, { label: undefined, title: "Review" })).toBeUndefined();
+    expect(buttonLabel("composer", false, subscription)).toBe("zaruba@example.com");
+    expect(buttonLabel("composer", false, { label: undefined, title: "Review" })).toBe("Review");
+  });
+
+  it("shows no text on a phone, in the header or the composer", () => {
+    expect(buttonLabel("header", true, subscription)).toBeUndefined();
+    expect(buttonLabel("composer", true, subscription)).toBeUndefined();
+    expect(buttonLabel("composer", true, { label: undefined, title: "Review" })).toBeUndefined();
+  });
 });

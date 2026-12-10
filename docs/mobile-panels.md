@@ -1,3 +1,5 @@
+<!-- Changed for Groupon Desk (fork of Paseo, Apache-2.0): a cold start begins at the workspace list. -->
+
 # Mobile panels
 
 Compact layouts have three mutually exclusive destinations:
@@ -21,7 +23,7 @@ interface MobilePanelSelection {
 ```
 
 Every semantic target change increments `revision`. Repeating the current target is idempotent.
-Compact panel selection is not persisted; a cold start begins at `agent`.
+Compact panel selection is not persisted. A cold start begins at `agent-list`, the list of workspaces, with the reopened workspace behind it; opening a chat from the list or a notification moves to `agent` (`revealWorkspaceTab`, `navigateToWorkspace`).
 
 The UI worklet owns transient motion:
 

@@ -1,3 +1,4 @@
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): an idle agent's queue drains when its Mac comes back online.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppStateStatus } from "react-native";
 import {
@@ -3145,6 +3146,88 @@ describe("HostRuntimeStore", () => {
     expect(
       Array.from(useSessionStore.getState().sessions[host.serverId]?.queuedMessages.values() ?? []),
     ).toEqual([[], []]);
+
+    store.syncHosts([]);
+    useSessionStore.getState().clearSession(host.serverId);
+  });
+
+  it("drains an idle agent's queue when its Mac comes back online", async () => {
+    const host = makeHost({
+      serverId: "srv_offline_queue",
+      connections: [{ id: "direct:lan:6767", type: "directTcp", endpoint: "lan:6767" }],
+    });
+    const fakeClient = new FakeDaemonClient();
+    fakeClient.setConnectionState({ status: "connected" });
+    const store = new HostRuntimeStore({
+      deps: {
+        createClient: () => fakeClient as unknown as DaemonClient,
+        connectToDaemon: async () => ({
+          client: fakeClient as unknown as DaemonClient,
+          serverId: host.serverId,
+          hostname: null,
+        }),
+        getClientId: async () => "cid_offline_queue",
+      },
+    });
+    const idleAgent = makeFetchAgentsEntry({
+      id: "idle-agent",
+      cwd: "/repo",
+      updatedAt: "2026-12-10T08:00:00.000Z",
+    });
+    const runningAgent = makeFetchAgentsEntry({
+      id: "running-agent",
+      cwd: "/repo",
+      updatedAt: "2026-12-10T08:00:00.000Z",
+    });
+    const sessionStore = useSessionStore.getState();
+    sessionStore.initializeSession(host.serverId, fakeClient as unknown as DaemonClient, 1);
+    sessionStore.setAgents(
+      host.serverId,
+      new Map([
+        [
+          "idle-agent",
+          {
+            ...replicaAgent(idleAgent.agent, host.serverId),
+            turn: { phase: "idle", cancellationRequestId: null },
+          },
+        ],
+        [
+          "running-agent",
+          {
+            ...replicaAgent(runningAgent.agent, host.serverId),
+            turn: {
+              phase: "open",
+              turnId: null,
+              startedAt: null,
+              cancellationRequestId: null,
+            },
+          },
+        ],
+      ]),
+    );
+    store.syncHosts([host]);
+    await waitForHostOnline(store, host.serverId);
+
+    fakeClient.setConnectionState({ status: "disconnected", reason: "transport closed" });
+    const runningQueue = [{ id: "message-running", text: "after this turn", attachments: [] }];
+    sessionStore.setQueuedMessages(
+      host.serverId,
+      new Map([
+        ["idle-agent", [{ id: "message-idle", text: "written while away", attachments: [] }]],
+        ["running-agent", runningQueue],
+      ]),
+    );
+    expect(fakeClient.sentAgentMessages).toEqual([]);
+
+    fakeClient.setConnectionState({ status: "connected" });
+    await fakeClient.waitForSentMessages(1);
+
+    expect(fakeClient.sentAgentMessages.map(([agentId, text]) => [agentId, text])).toEqual([
+      ["idle-agent", "written while away"],
+    ]);
+    const queues = useSessionStore.getState().sessions[host.serverId]?.queuedMessages;
+    expect(queues?.get("idle-agent")).toEqual([]);
+    expect(queues?.get("running-agent")).toEqual(runningQueue);
 
     store.syncHosts([]);
     useSessionStore.getState().clearSession(host.serverId);

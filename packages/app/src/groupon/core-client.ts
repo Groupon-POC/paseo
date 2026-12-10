@@ -3,6 +3,7 @@
 /**
  * Groupon's Core over plain fetch: the device sign-in the `groupon` CLI uses
  * (`POST /auth/device_auth/start` and `poll`; monorepo `packages/groupon-cli/src/auth/login.ts`),
+ * the password sign-in for an account Groupon made with a password (`password-sign-in-model.ts`),
  * the token refresh with the refresh JWT in the body (the browser's way, which native fetch shares),
  * and the hub's reads (`/user/groupon_desk/...`). Bodies that carry a credential are never logged.
  * A failed answer keeps Core's `Retry-After` on the error, for the back-off (`core-backoff.ts`).
@@ -97,6 +98,28 @@ export function deviceAuthStart(coreUrl: string, name: string): Promise<DeviceAu
 
 export function deviceAuthPoll(coreUrl: string, deviceCode: string): Promise<DeviceAuthPoll> {
   return coreRequest(coreUrl, "/auth/device_auth/poll", { method: "POST", body: { deviceCode } });
+}
+
+/** Core's password sign-in (`POST /auth/authentication/password/verify`). */
+export interface PasswordSignIn {
+  pendingTwoFactor: boolean;
+  challengeToken?: string;
+  token?: string;
+  expiresAt?: string;
+  /** The refresh JWT in the body, as every environment returns it with a minted session. */
+  refreshTokenValue?: string;
+}
+
+/** An account Groupon made with a password; see `password-sign-in-model.ts`. */
+export function passwordSignIn(
+  coreUrl: string,
+  email: string,
+  password: string,
+): Promise<PasswordSignIn> {
+  return coreRequest(coreUrl, "/auth/authentication/password/verify", {
+    method: "POST",
+    body: { email: email.trim(), password },
+  });
 }
 
 export interface TokenRefresh {

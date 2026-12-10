@@ -490,6 +490,20 @@ gateway shows its own error page on a refused one without coming back, so the re
 only on those two origins (and loopback against a local Core); the Electron window, a phone app and
 any other host keep the device code, and the card's "Sign in with a code instead" reaches it too.
 
+## The phone takes an email and password, for App Review
+
+Apple's reviewers need an account they can sign in with, and a Groupon account they can use has no
+Google mailbox: `desk-app-review@groupon.com` is a Core account made with a password (roles
+GROUPON_EMPLOYEE and DEVELOPER, its credentials in Tomas's Keychain). Core approves a device code
+only from a Google session (`deviceAuthApprove.controller.ts`, "Approving a device sign-in requires
+a Google session"), so the phone app's sign-in card has a second way in, "Sign in with email and
+password" (`isNative` only): `POST /auth/authentication/password/verify`, its session kept exactly as
+an approved device code (`groupon/password-sign-in-model.ts`). An employee's account allows Google
+only and Core refuses it there with its own sentence; an account behind two-factor authentication is
+told to use Sign in with Groupon. The phone cannot start a vault, so the review account's vault was
+made once, empty, with the CLI's `sealVault` (passphrase in Tomas's Keychain); switch the account off
+after approval, since GROUPON_EMPLOYEE reads the whole admin.
+
 ## The window signs in with this Mac's sign-in
 
 Groupon Desk and the `groupon` CLI keep one sign-in per Mac, in the CLI's credentials file

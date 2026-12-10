@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): upsertTrustedOffer, a host from the hub's sealed pairing offer, over the hand's door or over Groupon's Core, with the daemon's password the hand sealed beside it; the window asks for Groupon's workspace placement (a ticketless workspace gets its own branch); no default localhost probe while manual hosts are off (it is a connection the policy does not allow, and no host is added by address). A window hosts browser tabs only for its own Mac's daemon (`groupon/browser-host-placement.ts`). A daemon that hosts browser tabs (`features.daemonBrowser`) gets no browser automation host from the window. A development window names itself as a browser host (`groupon/browser-host-kind.ts`).
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): upsertTrustedOffer, a host from the hub's sealed pairing offer, over the hand's door or over Groupon's Core, with the daemon's password the hand sealed beside it; the window asks for Groupon's workspace placement (a ticketless workspace gets its own branch); no default localhost probe while manual hosts are off (it is a connection the policy does not allow, and no host is added by address). A window hosts browser tabs only for its own Mac's daemon (`groupon/browser-host-placement.ts`). A daemon that hosts browser tabs (`features.daemonBrowser`) gets no browser automation host from the window. A development window names itself as a browser host (`groupon/browser-host-kind.ts`). Back online, the queue of every idle agent on the Mac drains, so a message written while the Mac was away goes out (`groupon/host-offline.ts`).
 import { browserHostKind } from "@/groupon/browser-host-kind";
 import { watchdog } from "@/watchdog";
 import { createHostChannelTransport } from "@getpaseo/client/internal/hosts";
@@ -2608,6 +2608,23 @@ export class HostRuntimeStore {
       void invalidateCheckoutGitQueriesForServer(queryClient, serverId);
       invalidateServerDataQueriesAfterReconnect({ queryClient, serverId });
       void queryClient.invalidateQueries({ queryKey: schedulesQueryBaseKey });
+      this.drainIdleQueuedAgentMessages(serverId);
+    }
+  }
+
+  /**
+   * Groupon Desk: a message written while the Mac was away waits in its agent's queue
+   * (`groupon/host-offline.ts`). Back online, an idle agent's queue drains here; a running agent's
+   * drains when its turn ends, as before.
+   */
+  private drainIdleQueuedAgentMessages(serverId: string): void {
+    const session = useSessionStore.getState().sessions[serverId];
+    if (!session) return;
+    for (const [agentId, queue] of session.queuedMessages) {
+      if (queue.length === 0) continue;
+      const agent = session.agents.get(agentId) ?? session.agentDetails.get(agentId);
+      if (agent?.turn.phase !== "idle") continue;
+      this.drainQueuedAgentMessage(serverId, agentId);
     }
   }
 

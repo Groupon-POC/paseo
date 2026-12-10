@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): `autocompletePosition`; a terminal composer shows slash commands when its caller hands it `commandDraft`, without plugin client commands. The chat's display mode picker sits beside the context meter. `fillWidth`, for New workspace's wider dock.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): `autocompletePosition`; a terminal composer shows slash commands when its caller hands it `commandDraft`, without plugin client commands. The chat's display mode picker sits beside the context meter. `fillWidth`, for New workspace's wider dock. A message to an agent whose Mac is not connected waits in the agent's queue instead of failing (`groupon/host-offline.ts`).
 import {
   useComposerEditingSession,
   useComposerFullscreen,
@@ -95,6 +95,7 @@ import { Shortcut } from "@/components/ui/shortcut";
 import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
 import { AutocompletePopover } from "@/components/ui/autocomplete-popover";
 import { ChatDisplayModeControl } from "@/groupon/chat-display-mode-control";
+import { shouldQueueWhileHostOffline } from "@/groupon/host-offline";
 import type { AutocompleteOption } from "@/components/ui/autocomplete";
 import type { AutocompleteOptionsPosition } from "@/components/ui/autocomplete-utils";
 import { useAgentAutocomplete } from "@/hooks/use-agent-autocomplete";
@@ -1657,14 +1658,21 @@ function ComposerContentImpl({
       outgoingAttachments: ComposerAttachment[],
       forceSend?: boolean,
     ) => {
+      // Groupon Desk: the Mac is away, so the message waits in the queue; it goes out once the
+      // Mac is back and the agent is idle.
+      const queueWhileOffline = shouldQueueWhileHostOffline({
+        connected: isConnected,
+        hasAgent,
+        parentManagedSubmit: Boolean(onSubmitMessageRef.current),
+      });
       const result = await submitAgentInput({
         message: outgoingMessage,
         attachments: outgoingAttachments,
         hasExternalContent,
         allowEmptySubmit,
-        forceSend,
+        forceSend: queueWhileOffline ? false : forceSend,
         submitBehavior,
-        isAgentRunning,
+        isAgentRunning: isAgentRunning || queueWhileOffline,
         // Parent-managed submits are still valid submit paths even when the
         // transport is disconnected, because the parent decides the failure mode.
         canSubmit: Boolean(sendAgentMessageRef.current || onSubmitMessageRef.current),
@@ -1699,8 +1707,10 @@ function ComposerContentImpl({
       beginSubmit,
       clearDraft,
       completeSubmit,
+      hasAgent,
       hasExternalContent,
       isAgentRunning,
+      isConnected,
       queueMessage,
       setSelectedAttachments,
       replaceUserInput,

@@ -663,6 +663,10 @@ phone, as a header button already did; the subscription pill had read "z…", th
 account's e-mail. Its title stays the accessibility label and opens the same menu
 (`plugins/buttons/model.ts`, `buttonLabel`).
 
+A phone starts at the list of projects and their workspaces, not in the chat it reopened (owner,
+2026-12-10): the compact panel's first target is `agent-list` (`stores/panel-store`), and the
+reopened workspace waits behind the list. A notification tap or a tap in the list moves to the chat.
+
 A phone's header floats over the content and carries the status bar's inset itself, so the notice
 that a workspace's computer is not connected floats below it on an opaque card instead of sitting in
 flow under the clock (`screens/workspace/workspace-screen.tsx`, `WorkspaceComputerNotice`).
@@ -671,6 +675,17 @@ The home page named each Mac the window could not reach with the transport's own
 ("The operation couldn't be completed. Socket is not connected"), on every network change of a
 phone. It now says "<Mac> is not connected, reconnecting…" in the warning colour; a wide window keeps
 the transport's reason under it, small and muted (`screens/open-project-screen.tsx`, `HostError`).
+
+Both the notice and the home line wait until the Mac has been away for 15 s without a break
+(`groupon/host-offline.ts`, measured from the runtime's `getConnectionStatusSince`). A cold start
+and every wake of a phone take a second or two to connect, and the notice shown for those read as an
+outage (owner, 2026-12-10).
+
+A message to a chat whose Mac is not connected waits in the agent's queue, under the composer, as a
+message written during a running turn does; it used to fail with the transport's error. Back online,
+the runtime drains the queue of every idle agent on that Mac (`drainIdleQueuedAgentMessages`), and a
+running agent's queue drains when its turn ends. The queue lives in the window's memory: a phone app
+the system ends before the Mac is back loses it. A new chat still needs its Mac at once.
 
 ## The vault opens in a moment on iOS
 

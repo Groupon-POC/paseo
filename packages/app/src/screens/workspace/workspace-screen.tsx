@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a workspace a relaunch reopened that is gone leaves for the home page (useLeaveGoneRestoredWorkspace); the computer notice sits inset, closes with its X and says in plain words that the computer is not connected (WorkspaceComputerNotice); on a phone it floats below the header, clear of the status bar. Back and forward through the tabs it showed (useWorkspaceTabHistory). Closing a chat's tab asks first in the window's own dialog (`groupon/close-chat-dialog.tsx`); its last chat takes the workspace along. Browser tabs live in the daemon on the agent's Mac when it hosts them (`desktop/browser/availability.ts`): listed, opened and closed through `useWorkspaceBrowsers` and reconciled like terminals; the Electron webview path stays for an old daemon.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a workspace a relaunch reopened that is gone leaves for the home page (useLeaveGoneRestoredWorkspace); the computer notice sits inset, closes with its X and says in plain words that the computer is not connected (WorkspaceComputerNotice); on a phone it floats below the header, clear of the status bar. It waits until the computer has been away for 15 s, so a cold start or a phone waking up does not show it (`groupon/host-offline.ts`). Back and forward through the tabs it showed (useWorkspaceTabHistory). Closing a chat's tab asks first in the window's own dialog (`groupon/close-chat-dialog.tsx`); its last chat takes the workspace along. Browser tabs live in the daemon on the agent's Mac when it hosts them (`desktop/browser/availability.ts`): listed, opened and closed through `useWorkspaceBrowsers` and reconciled like terminals; the Electron webview path stays for an old daemon.
 import { useWorkspaceTabHistory } from "@/groupon/use-workspace-tab-history";
 import { useHostFeature } from "@/runtime/host-features";
 import {
@@ -20,6 +20,7 @@ import { Alert } from "@/components/ui/alert";
 import { computerNameOf } from "@/groupon/your-macs-model";
 import { useHubMachinesStore } from "@/groupon/hub-sync";
 import { GROUPON_COMPUTER_NOTICE } from "@/groupon/strings";
+import { useHostOfflineNoticeDue } from "@/groupon/host-offline";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { SheetHostScope } from "@/components/ui/isolated-bottom-sheet-modal";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
@@ -798,7 +799,10 @@ function WorkspaceComputerNotice({
         : styles.computerNotice,
     [isCompact, insets.top],
   );
-  const shown = !connected || Boolean(error);
+  // Connecting takes a second or two at every cold start and wake; only an outage that lasts is
+  // worth a notice.
+  const offlineNoticeDue = useHostOfflineNoticeDue(serverId);
+  const shown = connected ? Boolean(error) : offlineNoticeDue;
   const title = connected ? `Terminal on ${name}` : GROUPON_COMPUTER_NOTICE.title(name);
   const description = connected
     ? `${directory ?? "This workspace"} · ${error ?? ""}`

@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the { G } mark; the History tile; the From GitHub tile; Your phone in place of Pair device; Your access wraps under the tiles rather than being cut; the Improve this repository tile. On a phone the home keeps only Add a project and From GitHub (owner, 2026-12-08). A Mac the window cannot reach is named in plain words, its transport error only on a wide window.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the { G } mark; the History tile; the From GitHub tile; Your phone in place of Pair device; Your access wraps under the tiles rather than being cut; the Improve this repository tile. On a phone the home keeps only Add a project and From GitHub (owner, 2026-12-08). A Mac the window cannot reach is named in plain words, its transport error only on a wide window. The line waits until the Mac has been away for 15 s (`groupon/host-offline.ts`).
 import { useHosts, useHostRuntimeLastError } from "@/runtime/host-runtime";
 import { useCallback, useEffect, useState, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
@@ -16,6 +16,7 @@ import {
 } from "lucide-react-native";
 import { ThemedGrouponMark } from "@/groupon/groupon-mark";
 import { HUB_HISTORY_ROUTE } from "@/groupon/history-screen";
+import { useHostOfflineNoticeDue } from "@/groupon/host-offline";
 import {
   GROUPON_COMPUTER_NOTICE,
   GROUPON_GITHUB,
@@ -205,7 +206,8 @@ function HostError({
   showReason: boolean;
 }) {
   const error = useHostRuntimeLastError(serverId);
-  if (!error) return null;
+  const offlineNoticeDue = useHostOfflineNoticeDue(serverId);
+  if (!error || !offlineNoticeDue) return null;
   return (
     <View style={styles.hostError} accessibilityRole="alert">
       <Text style={styles.hostErrorLine}>{GROUPON_COMPUTER_NOTICE.homeLine(label)}</Text>

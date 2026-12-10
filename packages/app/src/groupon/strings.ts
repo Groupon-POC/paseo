@@ -26,6 +26,16 @@ export const GROUPON_GATE = {
   redirectLine: "Sign in opens Groupon's page and brings you back.",
   /** The device code, for when Groupon's page refuses this address. */
   codeInstead: "Sign in with a code instead",
+  /** The phone's way in for an account Groupon made with a password (`password-sign-in-model.ts`). */
+  passwordInstead: "Sign in with email and password",
+  passwordIntro:
+    "For an account Groupon gave you with a password. Employees use Sign in with Groupon.",
+  emailPlaceholder: "Email",
+  passwordPlaceholder: "Password",
+  passwordSignIn: "Sign in",
+  passwordBack: "Back to Sign in with Groupon",
+  passwordTwoFactor:
+    "This account asks for a second factor, which this form cannot take. Use Sign in with Groupon.",
   waiting: "Waiting for approval",
   denied: "The sign-in was denied.",
   expired: "The code expired before it was approved. Try again.",

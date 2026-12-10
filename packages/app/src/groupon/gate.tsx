@@ -9,7 +9,9 @@
  * comes back signed in (`sso-redirect.ts`), as every Groupon frontend does; anywhere else (the
  * Electron window, which also takes this Mac's sign-in; a phone app; a host the gateway would
  * refuse) and on the person's choice, the device sign-in Groupon's CLI uses (a code approved on
- * Groupon's SSO page).
+ * Groupon's SSO page). The phone app also takes an email and password, for an account Groupon
+ * made with one (App Review's demo account), which the device code refuses
+ * (`password-sign-in-model.ts`).
  *
  * Constraints:
  * - Launched from the home screen (standalone), sign-in is the device code, never the redirect
@@ -24,14 +26,19 @@ import * as Clipboard from "expo-clipboard";
 import { ActivityIndicator, Platform, ScrollView, Text, View } from "react-native";
 import { openExternalUrl } from "@/utils/open-external-url";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { getIsElectron, isWeb } from "@/constants/platform";
+import { getIsElectron, isNative, isWeb } from "@/constants/platform";
 import { StyleSheet } from "react-native-unistyles";
 import { ThemedGrouponMark } from "./groupon-mark";
 import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { GrouponTextInput } from "./text-input";
-import { deviceAuthPoll, deviceAuthStart, type DeviceAuthStart } from "./core-client";
+import {
+  deviceAuthPoll,
+  deviceAuthStart,
+  passwordSignIn,
+  type DeviceAuthStart,
+} from "./core-client";
 import {
   coreLineShown,
   runDeviceSignIn,
@@ -51,6 +58,7 @@ import { GateInstallCard } from "./install-card";
 import { launchedStandalone } from "./install-card-model";
 import { signedInMessageAuthor } from "./message-author";
 import { setMessageAuthorSource } from "./message-author-source";
+import { approvedPollOfPasswordSignIn, passwordSignInReady } from "./password-sign-in-model";
 import { finishSsoRedirect, useGrouponStore } from "./session";
 import { recoverStartupMacSignIn } from "./startup-sign-in";
 import { SecretInput } from "./secret-input";
@@ -121,6 +129,9 @@ export function GrouponGate({ children }: { children: ReactNode }) {
       style={styles.root}
       contentContainerStyle={styles.scroll}
       keyboardShouldPersistTaps="handled"
+      // The email form and the vault passphrase sit low on a phone: iOS scrolls the focused field
+      // above the keyboard.
+      automaticallyAdjustKeyboardInsets
     >
       <View style={styles.column}>
         <ThemedGrouponMark size={120} />
@@ -143,6 +154,7 @@ function SignInStep() {
   const compact = useIsCompactFormFactor();
   const pageOrigin = browserPageOrigin();
   const [codeChosen, setCodeChosen] = useState(false);
+  const [passwordChosen, setPasswordChosen] = useState(false);
   // Launched from the home screen the page is an app window: a redirect to the gateway and back
   // can land in the browser's own storage, not the app's, so the device code is the way in there.
   const redirect =
@@ -258,7 +270,50 @@ function SignInStep() {
     setCodeChosen(true);
     void handleSignIn();
   }, [handleSignIn]);
+  const handlePasswordInstead = useCallback(() => {
+    setError(null);
+    setPasswordChosen(true);
+  }, []);
+  const handlePasswordBack = useCallback(() => {
+    setError(null);
+    setPasswordChosen(false);
+  }, []);
+  const handlePasswordSignIn = useCallback(
+    async (email: string, password: string) => {
+      setError(null);
+      const target = await signInTarget();
+      if (!target) return;
+      setBusy(true);
+      try {
+        const answer = await passwordSignIn(target, email, password);
+        await acceptApprovedPoll(approvedPollOfPasswordSignIn(answer));
+      } catch (caught) {
+        if (!cancelled.current) setError(messageOf(caught));
+      } finally {
+        if (!cancelled.current) setBusy(false);
+      }
+    },
+    [acceptApprovedPoll, signInTarget],
+  );
   const shownError = error ?? redirectError;
+  let controls: ReactNode;
+  if (passwordChosen) {
+    controls = (
+      <PasswordSignIn busy={busy} onSignIn={handlePasswordSignIn} onBack={handlePasswordBack} />
+    );
+  } else if (redirect) {
+    controls = (
+      <RedirectSignIn
+        busy={busy}
+        onSignIn={handleRedirectPress}
+        onCodeInstead={handleCodeInstead}
+      />
+    );
+  } else {
+    controls = (
+      <DeviceSignIn flow={flow} compact={compact} busy={busy} onSignIn={handleSignInPress} />
+    );
+  }
 
   return (
     <View style={[styles.card, compact ? styles.cardCompact : null]}>
@@ -288,15 +343,17 @@ function SignInStep() {
       {SHOW_CORE_LINE && environmentId !== "local" ? (
         <Text style={styles.hint}>{coreUrl}</Text>
       ) : null}
-      {redirect ? (
-        <RedirectSignIn
-          busy={busy}
-          onSignIn={handleRedirectPress}
-          onCodeInstead={handleCodeInstead}
-        />
-      ) : (
-        <DeviceSignIn flow={flow} compact={compact} busy={busy} onSignIn={handleSignInPress} />
-      )}
+      {controls}
+      {isNative && !passwordChosen && !flow ? (
+        <Text
+          style={[styles.hint, styles.centered, styles.link]}
+          onPress={handlePasswordInstead}
+          accessibilityRole="button"
+          testID="groupon-sign-in-password-instead"
+        >
+          {GROUPON_GATE.passwordInstead}
+        </Text>
+      ) : null}
       {shownError ? <Text style={styles.error}>{shownError}</Text> : null}
     </View>
   );
@@ -329,6 +386,67 @@ function RedirectSignIn({
         testID="groupon-sign-in-code-instead"
       >
         {GROUPON_GATE.codeInstead}
+      </Text>
+    </>
+  );
+}
+
+/**
+ * The phone's email and password form, for an account Groupon made with a password
+ * (`password-sign-in-model.ts`); employees keep the device code.
+ */
+function PasswordSignIn({
+  busy,
+  onSignIn,
+  onBack,
+}: {
+  busy: boolean;
+  onSignIn: (email: string, password: string) => Promise<void>;
+  onBack: () => void;
+}) {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const ready = passwordSignInReady(email, password);
+  const handleSubmit = useCallback(() => {
+    if (ready && !busy) void onSignIn(email, password);
+  }, [busy, email, onSignIn, password, ready]);
+  return (
+    <>
+      <Text style={styles.hint}>{GROUPON_GATE.passwordIntro}</Text>
+      <GrouponTextInput
+        initialValue=""
+        onChangeText={setEmail}
+        autoCapitalize="none"
+        autoCorrect={false}
+        autoComplete="email"
+        keyboardType="email-address"
+        textContentType="username"
+        placeholder={GROUPON_GATE.emailPlaceholder}
+        style={styles.input}
+        testID="groupon-sign-in-email"
+      />
+      <SecretInput
+        onChangeText={setPassword}
+        placeholder={GROUPON_GATE.passwordPlaceholder}
+        onSubmitEditing={handleSubmit}
+        testID="groupon-sign-in-password"
+      />
+      <Button
+        variant="default"
+        onPress={handleSubmit}
+        loading={busy}
+        disabled={!ready}
+        testID="groupon-sign-in-password-submit"
+      >
+        {GROUPON_GATE.passwordSignIn}
+      </Button>
+      <Text
+        style={[styles.hint, styles.centered, styles.link]}
+        onPress={onBack}
+        accessibilityRole="button"
+        testID="groupon-sign-in-password-back"
+      >
+        {GROUPON_GATE.passwordBack}
       </Text>
     </>
   );

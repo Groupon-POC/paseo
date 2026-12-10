@@ -35,7 +35,8 @@ export function useWorkspaceRunsInBackground(serverId: string, workspaceId: stri
     refetchInterval: active ? BACKGROUND_WORKSPACES_REFRESH_MS : false,
   });
   const ids = query.data ?? NONE;
-  return useMemo(() => ids.includes(workspaceId), [ids, workspaceId]);
+  // A host that is not connected keeps its last answer in the cache; that answer is not live.
+  return useMemo(() => active && ids.includes(workspaceId), [active, ids, workspaceId]);
 }
 
 // Keyed like the rows' query, so the rows and the status groups share one read per host.

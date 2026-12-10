@@ -1,3 +1,4 @@
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a workspace on a host the window is not connected to shows no live status.
 import { describe, expect, it } from "vitest";
 import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
 import type { WorkspaceStructureProject } from "@/projects/workspace-structure";
@@ -995,4 +996,50 @@ it("prepends newly discovered manual workspaces without dropping filtered saved 
   expect(
     computeSidebarOrderUpdates({ projects, persistedProjectOrder: ["p"] }).workspaceOrders,
   ).toEqual([]);
+});
+
+describe("a host the window is not connected to (Groupon Desk)", () => {
+  it("shows its workspaces idle, whatever their last known status", () => {
+    const placements = [
+      workspacePlacement({ serverId: "online", workspaceId: "ws-1" }),
+      workspacePlacement({ serverId: "gone", workspaceId: "ws-2" }),
+    ];
+    const entries = buildSidebarWorkspaceEntries({
+      placements,
+      sessions: [
+        {
+          serverId: "online",
+          workspaceAgentActivity: new Map(),
+          workspaces: new Map([["ws-1", projectWorkspace("ws-1", "attention")]]),
+        },
+        {
+          serverId: "gone",
+          workspaceAgentActivity: new Map(),
+          workspaces: new Map([["ws-2", projectWorkspace("ws-2", "attention")]]),
+        },
+      ],
+      connectedServerIds: new Set(["online"]),
+    });
+
+    expect(entries.get("online:ws-1")?.statusBucket).toBe("attention");
+    expect(entries.get("gone:ws-2")?.statusBucket).toBe("done");
+  });
+
+  it("does not let a collapsed project show the live status of an unconnected host", () => {
+    const input = {
+      workspaces: [
+        workspacePlacement({ serverId: "online", workspaceId: "ws-1" }),
+        workspacePlacement({ serverId: "gone", workspaceId: "ws-2" }),
+      ],
+      sessions: {
+        online: sessionWith({ workspaces: [projectWorkspace("ws-1", "done")] }),
+        gone: sessionWith({ workspaces: [projectWorkspace("ws-2", "running")] }),
+      },
+    };
+
+    expect(deriveProjectStatusBucket(input)).toBe("running");
+    expect(deriveProjectStatusBucket({ ...input, connectedServerIds: new Set(["online"]) })).toBe(
+      "done",
+    );
+  });
 });

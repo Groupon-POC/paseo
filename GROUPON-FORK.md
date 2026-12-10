@@ -642,6 +642,33 @@ The heading folds the section and the limits below it to two lines (owner, 2026-
 ("zaruba 90% · info3 85%"). Pressing either line unfolds both; the choice is kept on the device
 (`footerPanelCollapsed` in `groupon/preferences.ts`; the lines in `groupon/sidebar-fold-model.ts`).
 
+## A host the window cannot reach: removed by hand, never shown live
+
+A person can always remove what sits on a Mac the window cannot reach: offline, unreachable, or
+forgotten on the hub with its cache still in the sidebar (owner, 2026-12-09; ENC-14772, the
+workspace "Constant refactoring" left on a dismantled seat of factory-01).
+
+- **Archive.** The row leaves the sidebar at once, before any daemon answers. A host with no live
+  connection (`isHostReachable` in `groupon/unreachable-host.ts`) is not asked at all; a connected
+  daemon that stays silent for 15 s (`awaitDaemonAnswer` in `groupon/daemon-answer.ts`; Paseo waited
+  up to the client's 10 minutes, the request queued while "connecting") counts as unreachable. Either
+  way the workspace goes to the hub's archive (`POST /user/groupon_desk/work/workspaces/:id/archive`,
+  which archives at once for a Mac Core forgot) when the hub still lists it, and the row stays gone.
+  A daemon that answers keeps Paseo's path: its refusal brings the row back with the error. The
+  dirty-worktree question before Archive is asked only of a reachable host.
+- **Remove project.** The same rule per host (`removeProjectFromHosts` in
+  `projects/project-remove.ts`): a host without a live connection, or silent for 15 s, loses the
+  project and its workspaces from the window's replica cache (`removeProjectSnapshot`, committed like a
+  daemon's own removal) and hands the workspaces to the hub's archive (`removeProjectUnreached`). The
+  readiness check does not ask such a host whether it supports removal.
+- **No live dot.** A workspace on a host whose connection is not online shows idle in the sidebar,
+  whatever its cached status (`hostConnected` in `workspace-status/index.ts`, the set from
+  `groupon/connected-hosts.ts`), a collapsed project takes its dot only from connected hosts, and
+  the background pulse stops with the connection.
+
+A workspace the hub never knew, on a host that comes back, returns to the sidebar with the host's
+next snapshot: the window removed only its cached copy.
+
 ## The phone: projects first, the rest behind one icon
 
 On a phone (`useIsCompactFormFactor`) the person wants a workspace and its chat, so the desktop's
@@ -1469,6 +1496,24 @@ attempt n waits `random() * min(60 s, 1 s * 2^n)`, at least a `Retry-After`, at 
   after the person unlocked it, under "not connected, reconnecting…", because Paseo's client already
   counts a waiting stream as connecting and does not open another. Refused sessions stay held.
 
+## The directory stays live when its demand blinks during the first load
+
+Every screen that shows a host's directory holds a demand on it (the sidebar, projects, the agent
+route), and a React commit runs every effect cleanup before every setup: when the host list
+changes, the demand drops to zero and returns in one commit. At zero the directory releases its
+subscriptions (agents, workspaces, `project.update`, script status); at the return it asked for a
+refresh, but a refresh still loading stood in for it. That refresh had built the subscriptions
+just released, so it either failed on the released snapshot or finished and marked the connection
+satisfied, and nothing subscribed again until the connection changed. Measured on 2026-12-09: a
+work window connected at 07:55 UTC never listed four workspaces the hand created at 08:32 to
+08:38, and opening one showed "This workspace is not archived, but it is unavailable from the
+host" until the daemon restarted at 09:24.
+
+A release now counts (`packages/app/src/runtime/directory-sync/index.ts`,
+`subscriptionReleases`): a demand refresh begun before a release does not mark the connection
+satisfied, and when it settles with demand present it runs again (test: "stays live when demand
+is released and re-acquired while the first refresh loads").
+
 ## A browser tab lives on the hand, and every window sees the same one
 
 A workspace's Browser tab was an Electron webview inside one window with that window's profile
@@ -1552,7 +1597,10 @@ other windows see a stream of it:
   `did-attach`, and only at that `did-attach` does Electron's main process start loading the
   webview's `src`. So `open` answers once the webview holds its first document (a URL, no load
   in progress); answering earlier let the `src` load overtake the daemon's first `goto`, and the
-  tab stayed on about:blank (the owner's window, 2026-12-04). A daemon without
+  tab stayed on about:blank (the owner's window, 2026-12-04). A resident webview has a white
+  background (`PAGE_CANVAS_BACKGROUND`): Electron's guest is transparent, so a page that paints no
+  background of its own showed the dark window through it (App Store Connect, the owner's window,
+  2026-12-09). A daemon without
   `features.daemonBrowser` keeps the old Electron webview path, tagged `COMPAT(daemonBrowser)`,
   planned out on 2027-06-01; a window on such a daemon still registers as its browser automation
   host.

@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a request that fails after the daemon removed the workspace no longer brings its row back.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a request that fails after the daemon removed the workspace no longer brings its row back; a host the window cannot reach, or a daemon that does not answer, never brings it back either (`groupon/unreachable-host.ts`).
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import {
   clearWorkspaceArchivePending,
@@ -7,7 +7,11 @@ import {
 } from "@/contexts/session-workspace-upserts";
 import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-store";
 import { resolveWorkspaceMapKeyByIdentity } from "@/utils/workspace-identity";
-import { i18n } from "@/i18n/i18next";
+import {
+  awaitDaemonAnswer,
+  DAEMON_ANSWER_DEADLINE_MS,
+  type UnreachedWorkspace,
+} from "@/groupon/daemon-answer";
 
 export interface WorkspaceArchiveTarget {
   serverId: string;
@@ -71,58 +75,76 @@ function restoreOptimisticallyHiddenWorkspace(input: {
   }
 }
 
-async function archiveWorkspaceOrThrow(input: {
-  client: WorkspaceArchiveClient;
-  workspaceId: string;
-}): Promise<void> {
-  const payload = await input.client.archiveWorkspace(input.workspaceId);
-  if (payload.error) {
-    throw new Error(payload.error);
-  }
-}
+/**
+ * Groupon Desk: what archives on the hub a workspace whose daemon was not reached; the row has left
+ * the sidebar by then. Absent, the archive is local only.
+ */
+export type ArchiveUnreachedWorkspaces = (workspaces: UnreachedWorkspace[]) => Promise<void>;
 
+/** `archived`: the daemon answered. `removed_locally`: it was not reached, so the row left the window alone. */
+export type WorkspaceArchiveOutcome = "archived" | "removed_locally";
+
+/**
+ * Hides the workspace at once, then asks its daemon. A null client (the host is not connected) or a
+ * daemon silent past the deadline keeps the row hidden (the removal is in the window's replica) and
+ * hands it to `archiveUnreached`; only an error within the deadline brings it back.
+ */
 export async function archiveWorkspaceOptimistically(input: {
-  client: WorkspaceArchiveClient;
+  client: WorkspaceArchiveClient | null;
   workspace: WorkspaceArchiveTarget;
-}): Promise<void> {
+  archiveUnreached?: ArchiveUnreachedWorkspaces;
+  deadlineMs?: number;
+}): Promise<WorkspaceArchiveOutcome> {
   const snapshot = hideWorkspaceOptimistically(input.workspace);
+  const unreached = async (): Promise<WorkspaceArchiveOutcome> => {
+    await input.archiveUnreached?.([
+      {
+        serverId: input.workspace.serverId,
+        workspaceId: input.workspace.workspaceId,
+        workspaceDirectory: snapshot.workspace?.workspaceDirectory ?? null,
+      },
+    ]);
+    return "removed_locally";
+  };
+  if (!input.client) return unreached();
 
+  let refusal: Error;
   try {
-    await archiveWorkspaceOrThrow({
-      client: input.client,
-      workspaceId: input.workspace.workspaceId,
-    });
+    const answer = await awaitDaemonAnswer(
+      input.client.archiveWorkspace(input.workspace.workspaceId),
+      input.deadlineMs ?? DAEMON_ANSWER_DEADLINE_MS,
+    );
+    if (answer.kind === "silent") {
+      // The daemon's remove update cleared pending: the archive happened, whatever the request says.
+      if (!isWorkspaceArchivePending(input.workspace)) return "archived";
+      return unreached();
+    }
+    if (!answer.value.error) return "archived";
+    refusal = new Error(answer.value.error);
   } catch (error) {
-    // The daemon's remove update cleared pending: the archive happened, whatever the request says.
-    if (!isWorkspaceArchivePending(input.workspace)) return;
-    restoreOptimisticallyHiddenWorkspace({
-      serverId: input.workspace.serverId,
-      workspaceId: input.workspace.workspaceId,
-      snapshot,
-    });
-    throw error;
+    refusal = error instanceof Error ? error : new Error(String(error));
   }
+  if (!isWorkspaceArchivePending(input.workspace)) return "archived";
+  restoreOptimisticallyHiddenWorkspace({
+    serverId: input.workspace.serverId,
+    workspaceId: input.workspace.workspaceId,
+    snapshot,
+  });
+  throw refusal;
 }
 
 export async function archiveWorkspacesOptimistically(input: {
   getClient: (serverId: string) => WorkspaceArchiveClient | null;
   workspaces: WorkspaceArchiveTarget[];
+  archiveUnreached?: ArchiveUnreachedWorkspaces;
 }): Promise<WorkspaceArchiveFailure[]> {
   const results = await Promise.allSettled(
     input.workspaces.map(async (workspace) => {
-      const client = input.getClient(workspace.serverId);
-      if (!client) {
-        throw {
-          serverId: workspace.serverId,
-          workspaceId: workspace.workspaceId,
-          error: new Error(i18n.t("sidebar.workspace.toasts.hostDisconnected")),
-        } satisfies WorkspaceArchiveFailure;
-      }
-
       try {
         await archiveWorkspaceOptimistically({
-          client,
+          client: input.getClient(workspace.serverId),
           workspace,
+          archiveUnreached: input.archiveUnreached,
         });
       } catch (error) {
         throw {

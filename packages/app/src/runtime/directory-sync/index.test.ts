@@ -156,10 +156,28 @@ class FakeDirectoryClient {
     );
   }
 
+  /** The real client's release rejects a pending `ready`; the fixture lets it resolve. */
+  releaseRejectsReady = false;
+
   observeWorkspaces(options: Parameters<DaemonClient["observeWorkspaces"]>[0]) {
-    return subscriptionFixture(this.fetchWorkspaces(options), (receive) =>
+    const subscription = subscriptionFixture(this.fetchWorkspaces(options), (receive) =>
       this.on("workspace_update", receive),
     );
+    if (!this.releaseRejectsReady) return subscription;
+    let rejectReady!: (error: Error) => void;
+    const released = new Promise<never>((_, reject) => {
+      rejectReady = reject;
+    });
+    const ready = Promise.race([subscription.ready, released]);
+    void ready.catch(() => undefined);
+    return {
+      ...subscription,
+      ready,
+      release: async () => {
+        rejectReady(new Error("Subscription released"));
+        await subscription.release();
+      },
+    };
   }
 
   observeEvents(events: readonly SessionOutboundMessage["type"][]) {
@@ -591,6 +609,56 @@ describe("DirectorySync session readiness", () => {
     expect(client.fetchWorkspacesCalls).toBe(1);
     directory.dispose();
   });
+
+  it.each([
+    ["the released subscription's snapshot still arrives", false],
+    ["the release rejects the pending snapshot", true],
+  ])(
+    "stays live when demand is released and re-acquired while the first refresh loads: %s",
+    async (_case, releaseRejectsReady) => {
+      const serverId = "demand-cycle-during-refresh";
+      const { client, directory } = createDirectory(serverId);
+      client.releaseRejectsReady = releaseRejectsReady;
+      const store = useSessionStore.getState();
+      store.initializeSession(serverId, client as unknown as DaemonClient, 1);
+      store.updateSessionServerInfo(serverId, {
+        serverId,
+        hostname: null,
+        version: "test",
+        features: { workspaceMultiplicity: true },
+      });
+      const completeFetch = client.holdWorkspaceFetch();
+
+      const sidebar = {};
+      directory.setDemand(sidebar, true);
+      await expect.poll(() => client.fetchWorkspacesCalls).toBe(1);
+      // A React commit runs every effect cleanup before every setup: demand drops to zero and returns.
+      directory.setDemand(sidebar, false);
+      directory.setDemand({}, true);
+      completeFetch({
+        requestId: "workspaces",
+        entries: [],
+        emptyProjects: [],
+        pageInfo: { hasMore: false, nextCursor: null, prevCursor: null },
+      });
+      // The released subscription is gone, so the directory must observe the workspaces again.
+      await expect.poll(() => client.fetchWorkspacesCalls).toBe(2);
+
+      client.emit({
+        type: "workspace_update",
+        payload: { kind: "upsert", workspace: createWorkspaceEntry("created-by-another-client") },
+      });
+
+      await expect
+        .poll(() =>
+          useSessionStore
+            .getState()
+            .sessions[serverId]?.workspaces.has("created-by-another-client"),
+        )
+        .toBe(true);
+      directory.dispose();
+    },
+  );
 
   it("publishes cached directory data before the authoritative request completes", async () => {
     const serverId = "cached-directory";

@@ -1,3 +1,4 @@
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a workspace on a host the window is not connected to shows no live status (`hostConnected`), only the idle dot, whatever its last known state.
 import { useShallow } from "zustand/shallow";
 import { useCreateFlowStore, type PendingCreateAttempt } from "@/stores/create-flow-store";
 import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-store";
@@ -14,7 +15,13 @@ export function deriveEffectiveWorkspaceStatus(input: {
   workspace: WorkspaceDescriptor;
   pendingCreateAttempts?: Record<string, PendingCreateAttempt>;
   workspaceAgentActivity?: ReadonlyMap<string, WorkspaceAgentActivity>;
+  /** Groupon Desk: false when the window is not connected to the workspace's host; absent counts as connected. */
+  hostConnected?: boolean;
 }): EffectiveWorkspaceStatus {
+  // Groupon Desk: the replica's last state of an unconnected host is not live; it reads as idle.
+  if (input.hostConnected === false) {
+    return { status: "done", enteredAt: input.workspace.statusEnteredAt };
+  }
   if (input.workspace.status !== "done") {
     return { status: input.workspace.status, enteredAt: input.workspace.statusEnteredAt };
   }

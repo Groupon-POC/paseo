@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): upsertTrustedOffer, a host from the hub's sealed pairing offer, over the hand's door or over Groupon's Core, with the daemon's password the hand sealed beside it; the window asks for Groupon's workspace placement (a ticketless workspace gets its own branch); no default localhost probe while manual hosts are off (it is a connection the policy does not allow, and no host is added by address). A window hosts browser tabs only for its own Mac's daemon (`groupon/browser-host-placement.ts`). A daemon that hosts browser tabs (`features.daemonBrowser`) gets no browser automation host from the window. A development window names itself as a browser host (`groupon/browser-host-kind.ts`). Back online, the queue of every idle agent on the Mac drains, so a message written while the Mac was away goes out (`groupon/host-offline.ts`).
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): upsertTrustedOffer, a host from the hub's sealed pairing offer, over the hand's door or over Groupon's Core, with the daemon's password the hand sealed beside it; the window asks for Groupon's workspace placement (a ticketless workspace gets its own branch); no default localhost probe while manual hosts are off (it is a connection the policy does not allow, and no host is added by address). A window hosts browser tabs only for its own Mac's daemon (`groupon/browser-host-placement.ts`). A daemon that hosts browser tabs (`features.daemonBrowser`) gets no browser automation host from the window. A development window names itself as a browser host (`groupon/browser-host-kind.ts`); `removeProjectSnapshot` takes a project out of a host's replica without asking its daemon (a host the window cannot reach). Back online, the queue of every idle agent on the Mac drains, so a message written while the Mac was away goes out (`groupon/host-offline.ts`).
 import { browserHostKind } from "@/groupon/browser-host-kind";
 import { watchdog } from "@/watchdog";
 import { createHostChannelTransport } from "@getpaseo/client/internal/hosts";
@@ -2726,6 +2726,11 @@ export class HostRuntimeStore {
 
   removeWorkspaceSnapshot(serverId: string, workspaceId: string): void {
     this.requireDirectory(serverId).removeWorkspace(workspaceId);
+  }
+
+  /** Groupon Desk: a project and its workspaces leave this host's replica, without asking its daemon. */
+  removeProjectSnapshot(serverId: string, projectId: string): void {
+    this.requireDirectory(serverId).removeProject(projectId);
   }
 
   private requireDirectory(serverId: string): DirectorySync {

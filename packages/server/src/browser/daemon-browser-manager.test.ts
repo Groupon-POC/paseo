@@ -1,9 +1,9 @@
-// Added for Groupon Desk (fork of Paseo, Apache-2.0): tests of the daemon's tab manager against the in-memory browser.
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+// Added for Groupon Desk (fork of Paseo, Apache-2.0): tests of the daemon's tab manager against the in-memory browser; its tabs close with their workspace, against the real workspace registry.
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type pino from "pino";
+import pino from "pino";
 import {
   BROWSER_TABS_FILE_NAME,
   DaemonBrowserManager,
@@ -11,6 +11,10 @@ import {
   type DaemonBrowserScreencastFrame,
 } from "./daemon-browser-manager.js";
 import { FakeBrowserRuntime, flushTimers } from "./test-utils/fake-browser-runtime.js";
+import {
+  createPersistedWorkspaceRecord,
+  FileBackedWorkspaceRegistry,
+} from "../server/workspace-registry.js";
 
 const WORKSPACE_A = "workspace-a";
 const WORKSPACE_B = "workspace-b";
@@ -61,6 +65,39 @@ function viewer(overrides: Partial<{ maxWidth: number; maxHeight: number; qualit
       onEnded: (reason: string) => ended.push(reason),
     },
   };
+}
+
+async function createRegistry(
+  paseoHome: string,
+  workspaces: { workspaceId: string; archived?: boolean }[],
+): Promise<FileBackedWorkspaceRegistry> {
+  const registry = new FileBackedWorkspaceRegistry(
+    path.join(paseoHome, "projects", "workspaces.json"),
+    pino({ level: "silent" }),
+  );
+  await registry.initialize();
+  for (const workspace of workspaces) {
+    await registry.upsert(
+      createPersistedWorkspaceRecord({
+        workspaceId: workspace.workspaceId,
+        projectId: "project-1",
+        cwd: `/repo/${workspace.workspaceId}`,
+        kind: "worktree",
+        displayName: workspace.workspaceId,
+        createdAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+        archivedAt: workspace.archived ? "2026-12-02T00:00:00.000Z" : null,
+      }),
+    );
+  }
+  return registry;
+}
+
+async function persistedWorkspaceIds(paseoHome: string): Promise<string[]> {
+  const persisted = JSON.parse(
+    await readFile(path.join(paseoHome, BROWSER_TABS_FILE_NAME), "utf8"),
+  ) as { tabs: { workspaceId: string }[] };
+  return persisted.tabs.map((tab) => tab.workspaceId);
 }
 
 afterEach(async () => {
@@ -729,6 +766,116 @@ describe("review fixes", () => {
     expect(popup.closed).toBe(true);
     expect(second.closed).toBe(true);
     expect(runtime.currentPages).toHaveLength(24);
+    await manager.close();
+  });
+});
+
+describe("tabs close with their workspace", () => {
+  test("AC1: archiving a workspace closes its tabs, pages and streams; other workspaces keep theirs", async () => {
+    const paseoHome = await createHome();
+    const registry = await createRegistry(paseoHome, [
+      { workspaceId: WORKSPACE_A },
+      { workspaceId: WORKSPACE_B },
+    ]);
+    const { manager, runtime } = createManager({ paseoHome });
+    const stop = await manager.followWorkspaces(registry);
+    const first = await manager.createTab({ workspaceId: WORKSPACE_A });
+    await manager.createTab({ workspaceId: WORKSPACE_A, url: "about:blank" });
+    const kept = await manager.createTab({ workspaceId: WORKSPACE_B });
+    const watcher = viewer();
+    await manager.addScreencastViewer(first.id, watcher.viewer);
+
+    await registry.archive(WORKSPACE_A, "2026-12-11T10:00:00.000Z");
+    await manager.flushPersistence();
+    await flushTimers(5);
+
+    expect(manager.listTabs(WORKSPACE_A)).toEqual([]);
+    expect(manager.listTabs(WORKSPACE_B).map((tab) => tab.id)).toEqual([kept.id]);
+    expect(runtime.currentPages.map((page) => page.closed)).toEqual([true, true, false]);
+    expect(watcher.ended).toEqual(["closed"]);
+    expect(await persistedWorkspaceIds(paseoHome)).toEqual([WORKSPACE_B]);
+    stop();
+    await manager.close();
+  });
+
+  test("AC2: removing a workspace closes its tabs, and its freed places take new tabs", async () => {
+    const paseoHome = await createHome();
+    const registry = await createRegistry(paseoHome, [
+      { workspaceId: WORKSPACE_A },
+      { workspaceId: WORKSPACE_B },
+    ]);
+    const { manager } = createManager({ paseoHome });
+    const stop = await manager.followWorkspaces(registry);
+    for (let index = 0; index < MAX_BROWSER_TABS; index += 1) {
+      await manager.createTab({ workspaceId: WORKSPACE_A, url: "about:blank" });
+    }
+
+    await registry.remove(WORKSPACE_A);
+    await manager.flushPersistence();
+
+    expect(manager.listTabs(WORKSPACE_A)).toEqual([]);
+    expect(await persistedWorkspaceIds(paseoHome)).toEqual([]);
+    const tab = await manager.createTab({ workspaceId: WORKSPACE_B, url: "about:blank" });
+    expect(manager.listTabs(WORKSPACE_B).map((entry) => entry.id)).toEqual([tab.id]);
+    stop();
+    await manager.close();
+  });
+
+  test("AC3: on start, stored tabs of archived or unknown workspaces close and active ones stay", async () => {
+    const paseoHome = await createHome();
+    const before = createManager({ paseoHome });
+    const active = await before.manager.createTab({ workspaceId: WORKSPACE_A, url: "about:blank" });
+    await before.manager.createTab({ workspaceId: WORKSPACE_B, url: "about:blank" });
+    await before.manager.createTab({ workspaceId: "workspace-gone", url: "about:blank" });
+    await before.manager.close();
+    const registry = await createRegistry(paseoHome, [
+      { workspaceId: WORKSPACE_A },
+      { workspaceId: WORKSPACE_B, archived: true },
+    ]);
+
+    const { manager, runtime } = createManager({ paseoHome });
+    const stop = await manager.followWorkspaces(registry);
+    await manager.flushPersistence();
+
+    expect(manager.listTabs(WORKSPACE_A).map((tab) => tab.id)).toEqual([active.id]);
+    expect(manager.listTabs(WORKSPACE_B)).toEqual([]);
+    expect(manager.listTabs("workspace-gone")).toEqual([]);
+    expect(await persistedWorkspaceIds(paseoHome)).toEqual([WORKSPACE_A]);
+    expect(runtime.launches).toHaveLength(0);
+    stop();
+    await manager.close();
+  });
+
+  test("AC3: an empty registry, as one that failed to load reads, closes no stored tab", async () => {
+    const paseoHome = await createHome();
+    const before = createManager({ paseoHome });
+    await before.manager.createTab({ workspaceId: WORKSPACE_A, url: "about:blank" });
+    await before.manager.close();
+    await mkdir(path.join(paseoHome, "projects"), { recursive: true });
+    await writeFile(path.join(paseoHome, "projects", "workspaces.json"), "{not json");
+    const registry = await createRegistry(paseoHome, []);
+
+    const { manager } = createManager({ paseoHome });
+    const stop = await manager.followWorkspaces(registry);
+    await manager.flushPersistence();
+
+    expect(manager.listTabs(WORKSPACE_A)).toHaveLength(1);
+    expect(await persistedWorkspaceIds(paseoHome)).toEqual([WORKSPACE_A]);
+    stop();
+    await manager.close();
+  });
+
+  test("after it stops following, an archived workspace keeps its tabs", async () => {
+    const paseoHome = await createHome();
+    const registry = await createRegistry(paseoHome, [{ workspaceId: WORKSPACE_A }]);
+    const { manager } = createManager({ paseoHome });
+    const stop = await manager.followWorkspaces(registry);
+    await manager.createTab({ workspaceId: WORKSPACE_A, url: "about:blank" });
+
+    stop();
+    await registry.archive(WORKSPACE_A, "2026-12-11T10:00:00.000Z");
+
+    expect(manager.listTabs(WORKSPACE_A)).toHaveLength(1);
     await manager.close();
   });
 });

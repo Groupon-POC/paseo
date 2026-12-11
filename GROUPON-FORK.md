@@ -1569,7 +1569,10 @@ other windows see a stream of it:
 
 - **The daemon** (`packages/server/src/browser/`): the tab registry at `<paseoHome>/browsers.json`
   (`daemon-browser-manager.ts`: a tab outlives a restart, its page opens again on first use; a
-  listing never launches a browser), the pages behind one runtime interface (`browser-runtime.ts`).
+  listing never launches a browser; the cap of 24 tabs counts every workspace on the Mac, so a
+  workspace's tabs close when it is archived or removed, and on start the stored tabs of workspaces
+  archived or removed meanwhile close too, ENC-15260), the pages behind one runtime interface
+  (`browser-runtime.ts`).
   On a Mac the runtime is the work window (`window-browser-runtime.ts`): the owner's window on this
   Mac registers as the page host (`browser.page_host.register.request`, answered by
   `browser-page-host-controller.ts` with an owned subscription), the daemon asks it to open, drive

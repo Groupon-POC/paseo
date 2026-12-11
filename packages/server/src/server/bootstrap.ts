@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the packaged work window's origin is groupon-desk://app; a workspace on a shared trunk is matched to no pull request; the reader of MCP tool titles starts and stops with the daemon; a schedule's worktree run keeps the branch the schedule named; the browser tools broker logs its hosts; the agent tools get the workspace label service. The daemon's own browser (DaemonBrowserManager) starts with the daemon, hosts the agent's browser tools and closes with it.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the packaged work window's origin is groupon-desk://app; a workspace on a shared trunk is matched to no pull request; the reader of MCP tool titles starts and stops with the daemon; a schedule's worktree run keeps the branch the schedule named; the browser tools broker logs its hosts; the agent tools get the workspace label service. The daemon's own browser (DaemonBrowserManager) starts with the daemon, hosts the agent's browser tools and closes with it; its tabs close with their workspaces once the workspace registry is loaded.
 import {
   createFinishSubscriptions,
   createFinishObservation,
@@ -1046,6 +1046,8 @@ export async function createPaseoDaemon(
   });
   await workspaceLabelService.initialize();
   logger.info({ elapsed: elapsed() }, "Workspace registries bootstrapped");
+  const stopClosingBrowserTabsWithWorkspaces =
+    await daemonBrowserManager.followWorkspaces(workspaceRegistry);
   const teardownArchivedWorkspaceRuntime = (workspaceId: string): void => {
     scriptRuntimeStore.removeForWorkspace(workspaceId);
     releaseWorkspaceServicePortPlan(workspaceId);
@@ -1965,6 +1967,7 @@ export async function createPaseoDaemon(
     await pluginRuntime.stopAllPlugins();
     terminalManager.killAll();
     unregisterDaemonBrowserHost();
+    stopClosingBrowserTabsWithWorkspaces();
     await daemonBrowserManager.close().catch((error) => {
       logger.warn({ err: error }, "daemon_browser_close_failed");
     });

@@ -1,4 +1,4 @@
-// Added for Groupon Desk (fork of Paseo, Apache-2.0): the daemon's browser tabs: pages of one browser behind the runtime interface (headless Chromium, or the work window on this Mac hosting them as its webviews), tabs that outlive every window, their pages opened on first use, their frames streamed to viewers.
+// Added for Groupon Desk (fork of Paseo, Apache-2.0): the daemon's browser tabs: pages of one browser behind the runtime interface (headless Chromium, or the work window on this Mac hosting them as its webviews), tabs that outlive every window, their pages opened on first use, their frames streamed to viewers; a workspace's tabs close when it is archived or removed, and on start the stored tabs of workspaces gone meanwhile close too.
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -15,6 +15,7 @@ import type {
   BrowserTabViewport,
 } from "@getpaseo/protocol/messages";
 import { writeJsonFileAtomic } from "../server/atomic-file.js";
+import type { FileBackedWorkspaceRegistry } from "../server/workspace-registry.js";
 import { CdpSessionQueue } from "./automation/cdp-session-queue.js";
 import { dialogAcceptValue, handledDialogEvent } from "./automation/dialog-handling.js";
 import type { TabContents } from "./automation/service.js";
@@ -104,6 +105,12 @@ export interface DaemonBrowserScreencastHandle {
   update(request: DaemonBrowserScreencastRequest): Promise<void>;
   remove(): Promise<void>;
 }
+
+/** What the manager reads of the workspace registry: its records, and their archiving and removal. */
+export type BrowserTabsWorkspaceRegistry = Pick<
+  FileBackedWorkspaceRegistry,
+  "list" | "subscribeToMutations"
+>;
 
 export interface DaemonBrowserManagerOptions {
   paseoHome: string;
@@ -275,21 +282,70 @@ export class DaemonBrowserManager {
   public async closeTab(browserId: string): Promise<void> {
     const tab = this.tabs.get(browserId);
     if (!tab) throw new BrowserTabNotFoundError(browserId);
-    tab.closing = true;
-    this.tabs.delete(browserId);
-    this.persist();
-    this.endScreencast(tab, "closed");
-    const live = tab.live;
-    tab.live = null;
-    if (live) {
-      await live.cdp.detach().catch(() => undefined);
-      await live.page.close().catch(() => undefined);
+    await this.closeTabs([tab]);
+  }
+
+  /**
+   * Ties the tabs to their workspaces, once the registry is loaded: archiving or removing a
+   * workspace closes its tabs, and the stored tabs of workspaces archived or removed while the
+   * daemon was down close now. Every tab counts against the cap, so a tab left behind by a
+   * workspace nobody sees takes a place nobody can free. The returned function stops following.
+   */
+  public async followWorkspaces(registry: BrowserTabsWorkspaceRegistry): Promise<() => void> {
+    const unsubscribe = registry.subscribeToMutations((mutation) => {
+      if (mutation.kind === "upsert") return;
+      // The tabs leave at once; their pages close in the background, so a window slow to
+      // answer never holds up the archiving.
+      void this.closeTabs(this.tabsWhere((workspaceId) => workspaceId === mutation.workspaceId));
+    });
+    const workspaces = await registry.list();
+    // A registry that failed to load reads as empty: it says nothing about which workspaces left.
+    if (workspaces.length > 0) {
+      const active = new Set(
+        workspaces
+          .filter((workspace) => !workspace.archivedAt)
+          .map((workspace) => workspace.workspaceId),
+      );
+      const stale = this.tabsWhere((workspaceId) => !active.has(workspaceId));
+      if (stale.length > 0) {
+        this.logger.info(
+          { closed: stale.length, kept: this.tabs.size - stale.length },
+          "daemon_browser_stale_workspace_tabs_closed",
+        );
+      }
+      await this.closeTabs(stale);
     }
-    this.logger.info(
-      { browserId, workspaceId: tab.record.workspaceId },
-      "daemon_browser_tab_closed",
+    return unsubscribe;
+  }
+
+  private tabsWhere(matches: (workspaceId: string) => boolean): TabState[] {
+    return [...this.tabs.values()].filter((tab) => matches(tab.record.workspaceId));
+  }
+
+  /** Drops the tabs and writes the file at once; then closes their pages and tells their viewers. */
+  private async closeTabs(tabs: readonly TabState[]): Promise<void> {
+    if (tabs.length === 0) return;
+    for (const tab of tabs) {
+      tab.closing = true;
+      this.tabs.delete(tab.record.browserId);
+    }
+    this.persist();
+    await Promise.all(
+      tabs.map(async (tab) => {
+        this.endScreencast(tab, "closed");
+        const live = tab.live;
+        tab.live = null;
+        if (live) {
+          await live.cdp.detach().catch(() => undefined);
+          await live.page.close().catch(() => undefined);
+        }
+        this.logger.info(
+          { browserId: tab.record.browserId, workspaceId: tab.record.workspaceId },
+          "daemon_browser_tab_closed",
+        );
+        this.markChanged(tab.record.workspaceId);
+      }),
     );
-    this.markChanged(tab.record.workspaceId);
   }
 
   public async navigate(

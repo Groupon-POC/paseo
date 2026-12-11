@@ -1386,6 +1386,34 @@ components. The sidebar's React integration test uses the app's query provider, 
 section for two same-Mac checkouts with all their rows, and verifies that a later chat status
 change still re-renders only that chat row.
 
+The manual order applies to the joined heading (ENC-15237, owner 2026-12-11: "I cannot change the
+order independently of the computers"). Paseo orders each daemon project before the headings join,
+so a heading was each computer's rows one after the other, and a drag moved a row only among its
+own computer's. A drag stores the heading's order under the heading's key, and
+`orderSidebarRepositories` (`groupon/sidebar-repositories-model.ts`, called by
+`hooks/use-sidebar-workspaces-list.ts`) applies it to the joined rows and the project order to the
+headings. A workspace the order does not name yet is put first, as in Paseo.
+
+## The sidebar's order is the same in every window
+
+The headings' order, each heading's order of its workspaces and the sort (Manual, Created, Last
+prompt) are the person's, not the device's: every window, on any Mac or the phone, keeps them in
+step through Core's per-person preferences, one value under `groupon_desk.sidebar_order`
+(`GET /user/preferences`, `PUT /user/preferences/:key`, Core's `user` service, which only the
+person reads and writes). Per entry the newer stamp wins (`groupon/sidebar-order-sync-model.ts`);
+a drag or a sort picked stamps the window's entry and sends it a second later, and a failed send
+is tried again after the back-off (`groupon/sidebar-order-sync.ts`, mounted behind the gate).
+A window reads the value when the person signs in and when the window comes back to the foreground
+or gets the focus, at most every 5 s; no timer reads Core, so a window left open beside another
+takes the other's order when the person returns to it.
+
+A device's first sync offers the orders it held before, stamped older than any edit, where Core
+has none, and the sort only when the person picked one (Created is Paseo's default). Another person
+signing in on the device starts with no stamps and never sends what the device held. The value
+keeps the 100 most recently set headings and 150 workspaces each; the tail a bound cuts is the
+workspaces gone longest. Pinned chats keep Paseo's order on each device: a pin lives on the
+workspace's daemon.
+
 ## Closing a chat's tab asks first, and Cmd+Shift+T brings it back
 
 Closing a root chat's tab archives the chat, which left its workspace in the sidebar with the chat's

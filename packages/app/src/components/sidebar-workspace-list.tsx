@@ -1,6 +1,6 @@
 import { groupSidebarProjects } from "@/groupon/sidebar-project-sections";
 import { useProjectSectionsStore } from "@/groupon/sidebar-project-sections-store";
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a project row's "+" (new workspace) always shows, as in Conductor; its menu offers Improve this repository; a project's "+ New workspace" row is always under its last workspace, not only for a project with none. The "New workspace" row follows the sidebar's Show New workspace setting. "No project" leads the project list while it holds a chat and is hidden when empty. Remove project on a host the window cannot reach takes the project out of the window at once and archives its workspaces on the hub (`groupon/unreachable-host.ts`).
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): a project row's "+" (new workspace) always shows, as in Conductor; its menu offers Improve this repository; a project's "+ New workspace" row is always under its last workspace, not only for a project with none. The "New workspace" row follows the sidebar's Show New workspace setting. "No project" leads the project list while it holds a chat and is hidden when empty. Remove project on a host the window cannot reach takes the project out of the window at once and archives its workspaces on the hub (`groupon/unreachable-host.ts`). Moving a workspace or a project is sent to the person's other windows (`groupon/sidebar-order-sync.ts`).
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import {
   View,
@@ -154,6 +154,7 @@ import { useImproveRepositoryStore } from "@/groupon/improve-repository-store";
 import { GROUPON_IMPROVE } from "@/groupon/strings";
 import { useWorkspaceArchive } from "@/workspace/use-workspace-archive";
 import { isHostReachable, removeProjectUnreached } from "@/groupon/unreachable-host";
+import { noteSidebarOrderEdit } from "@/groupon/sidebar-order-sync";
 import {
   getCurrentProjectRemoveReadiness,
   removeProjectFromHosts,
@@ -2323,6 +2324,7 @@ function ProjectModeList({
           reorderedVisibleKeys: reorderedProjectKeys,
         }),
       );
+      noteSidebarOrderEdit({ kind: "projects" });
     },
     [getProjectOrder, setProjectOrder],
   );
@@ -2347,6 +2349,7 @@ function ProjectModeList({
           reorderedVisibleKeys: reorderedWorkspaceKeys,
         }),
       );
+      noteSidebarOrderEdit({ kind: "workspaces", projectViewKey });
     },
     [getWorkspaceOrder, setWorkspaceOrder],
   );

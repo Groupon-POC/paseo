@@ -1,6 +1,7 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the "New workspace" rows under each project can be hidden.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): the "New workspace" rows under each project can be hidden. The sort the person picks follows them to their other windows (`groupon/sidebar-order-sync.ts`).
 import type { WorkspaceSort } from "@/projects/workspace-structure";
 import { useCallback, useMemo } from "react";
+import { noteSidebarOrderEdit } from "@/groupon/sidebar-order-sync";
 import {
   useAppSettings,
   type SidebarWorkspaceTrailing,
@@ -59,7 +60,14 @@ export function useSidebarDisplayPreferences(): SidebarDisplayPreferences {
   const showBackground = useSidebarViewStore((state) => state.showBackground);
   const toggleBackground = useSidebarViewStore((state) => state.toggleBackground);
   const workspaceSort = useSidebarViewStore((state) => state.workspaceSort);
-  const setWorkspaceSort = useSidebarViewStore((state) => state.setWorkspaceSort);
+  const setLocalWorkspaceSort = useSidebarViewStore((state) => state.setWorkspaceSort);
+  const setWorkspaceSort = useCallback(
+    (sort: WorkspaceSort) => {
+      setLocalWorkspaceSort(sort);
+      noteSidebarOrderEdit({ kind: "sort" });
+    },
+    [setLocalWorkspaceSort],
+  );
   const grouping = useSidebarViewStore((state) => state.groupMode);
   const setGrouping = useSidebarViewStore((state) => state.setGroupMode);
   const hostFilters = useSidebarViewStore((state) => state.hostFilters);

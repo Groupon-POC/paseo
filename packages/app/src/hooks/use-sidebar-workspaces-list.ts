@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): one sidebar heading per known repository, retaining all checkout and workspace identities. A collapsed project's status counts no workspace of a host the window is not connected to as live.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): one sidebar heading per known repository, retaining all checkout and workspace identities, and the person's order applied to the whole heading, whatever computer each workspace runs on. A collapsed project's status counts no workspace of a host the window is not connected to as live.
 /** Reads host directories and projects their workspaces under logical repository headings. */
 import { useHostFeatureMap } from "@/runtime/host-features";
 import { useCallback, useEffect, useMemo } from "react";
@@ -26,7 +26,10 @@ import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
 import { useHubMachinesStore, type HubMachineView } from "@/groupon/hub-sync";
 import { macPickerOptions } from "@/groupon/mac-picker-model";
 import { useRepositoryEntries } from "@/groupon/repository-entries";
-import { groupSidebarRepositories } from "@/groupon/sidebar-repositories-model";
+import {
+  groupSidebarRepositories,
+  orderSidebarRepositories,
+} from "@/groupon/sidebar-repositories-model";
 import { useConnectedServerIds } from "@/groupon/connected-hosts";
 
 export {
@@ -189,9 +192,22 @@ export function useSidebarWorkspacesList(options?: {
     hostLabel,
     enabled: isActive,
   });
-  const sidebarModel = useMemo(
+  const groupedModel = useMemo(
     () => groupSidebarRepositories({ model: placements, projects: hostProjects, repositories }),
     [hostProjects, placements, repositories],
+  );
+  // The order a drag stores is the heading's, across computers; Paseo's per-host order is below it.
+  const workspaceOrderByProject = useSidebarOrderStore((state) =>
+    sort === "manual" ? state.workspaceOrderByProject : undefined,
+  );
+  const sidebarModel = useMemo(
+    () =>
+      orderSidebarRepositories({
+        model: groupedModel,
+        projectOrder: persistedProjectOrder,
+        workspaceOrderByProject,
+      }),
+    [groupedModel, persistedProjectOrder, workspaceOrderByProject],
   );
 
   const projects = sidebarModel.projects.length > 0 ? sidebarModel.projects : EMPTY_PROJECTS;

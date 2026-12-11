@@ -1,4 +1,4 @@
-// Changed for Groupon Desk (fork of Paseo, Apache-2.0): sidebar render probes share the query provider used by repository reads in the app.
+// Changed for Groupon Desk (fork of Paseo, Apache-2.0): sidebar render probes share the query provider used by repository reads in the app; a joined repository heading takes the person's order across its checkouts.
 /**
  * @vitest-environment jsdom
  */
@@ -44,6 +44,7 @@ import type { HostProfile } from "@/types/host-connection";
 import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-store";
 import { seedRuntimeWorkspaces } from "@/test/seed-session";
 import { useSidebarOrderStore } from "@/stores/sidebar-order-store";
+import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import { useWorkspaceFields } from "@/stores/session-store-hooks";
 import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { defaultHostAppearance } from "@/hosts/appearance";
@@ -356,8 +357,46 @@ describe("sidebar workspace render isolation", () => {
       useSessionStore.getState().clearSession(SERVER_ID);
       useSidebarOrderStore.setState({
         projectOrder: [],
+        workspaceOrderByProject: {},
       });
+      useSidebarViewStore.setState({ workspaceSort: "created" });
     });
+  });
+
+  it("puts a joined repository heading's workspaces in the person's order across its checkouts", async () => {
+    const projectKey = "remote:github.com/groupon2/engineering-development";
+    const order = ["b-one", "a-two", "b-main", "a-main", "a-one", "b-two"].map(
+      (id) => `${SERVER_ID}:${id}`,
+    );
+    act(() => {
+      useSidebarViewStore.setState({ workspaceSort: "manual" });
+      useSidebarOrderStore.setState({ workspaceOrderByProject: { [projectKey]: order } });
+    });
+    const { result, unmount } = renderHook(
+      () => useSidebarWorkspacesList({ hostFilters: [SERVER_ID] }),
+      {
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+        ),
+      },
+    );
+    act(() => {
+      for (const projectId of ["project-a", "project-b"]) {
+        getHostRuntimeStore().acceptProjectSnapshot(SERVER_ID, {
+          projectId,
+          projectKey,
+          projectDisplayName: "engineering-development",
+          projectCustomName: null,
+          projectRootPath: `/repo/${projectId}`,
+          projectKind: "git",
+        });
+      }
+    });
+
+    expect(result.current.projects.map((project) => project.viewKey)).toEqual([projectKey]);
+    expect(result.current.projects[0]?.workspaces.map((row) => row.workspaceKey)).toEqual(order);
+    expect(result.current.workspacePlacements.map((row) => row.workspaceKey)).toEqual(order);
+    unmount();
   });
 
   it("renders one repository heading for two same-Mac checkouts, retaining all rows and status isolation", async () => {

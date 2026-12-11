@@ -1,4 +1,4 @@
-// Added for Groupon Desk (fork of Paseo, Apache-2.0): the Groupon sign-in in front of everything else.
+// Added for Groupon Desk (fork of Paseo, Apache-2.0): the Groupon sign-in in front of everything else, and what keeps the window in step with the person's hub and their other windows behind it.
 
 /**
  * The first screens of Groupon Desk, before any Mac is paired: the Core to sign in to, the sign-in,
@@ -54,6 +54,7 @@ import {
 import { useHideShellEnvironmentBadge } from "./environment-badge";
 import { GrouponHubPush } from "./hub-push-sync";
 import { GrouponHubSync } from "./hub-sync";
+import { GrouponSidebarOrderSync } from "./sidebar-order-sync";
 import { GateInstallCard } from "./install-card";
 import { launchedStandalone } from "./install-card-model";
 import { signedInMessageAuthor } from "./message-author";
@@ -121,6 +122,7 @@ export function GrouponGate({ children }: { children: ReactNode }) {
         {children}
         <GrouponHubPush />
         <GrouponHubSync />
+        <GrouponSidebarOrderSync />
       </>
     );
   }
